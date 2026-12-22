@@ -482,3 +482,38 @@ async function tallyState(){
   const ok=r.status===200;$('tstat').textContent='● Tally: '+(ok?'Connected':'Not connected');$('tstat').style.color=ok?'var(--ok)':'var(--bad)';
 }
 tallyState();setInterval(tallyState,30000);
+// Voice input for every voucher field
+let micTarget=null;
+const MONTHS=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+function spokenDate(s){
+  s=s.toLowerCase();if(/\b(today|aaj)\b/.test(s))return today();
+  let m=s.match(/(\d{1,2})(?:st|nd|rd|th)?\s*(?:of\s+)?([a-z]{3})[a-z]*\s*,?\s*(\d{4})/),d,mo,y;
+  if(m){d=+m[1];mo=MONTHS.indexOf(m[2])+1;y=m[3]}
+  else{m=s.match(/(\d{1,2})\D+(\d{1,2})\D+(\d{4})/);if(!m)return'';[,d,mo,y]=m}
+  const v=`${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;return validDate(v)?v:'';
+}
+function spokenNumber(s){
+  const m=s.toLowerCase().replace(/,/g,'').match(/^\D*?(\d+(?:\.\d+)?)\s*(hundred|sau|thousand|hazaar|hazar|lakh|lac)?\D*$/);
+  if(!m)return'';return String(r2(m[1]*({hundred:100,sau:100,thousand:1000,hazaar:1000,hazar:1000,lakh:1e5,lac:1e5}[m[2]]||1)));
+}
+const bestName=(said,names)=>{const i=match(said,names.map(name=>({name})));if(i>=0)return names[i];
+  const hit=names.filter(n=>norm(n).includes(norm(said)));return hit.length===1?hit[0]:''};
+function fill(el,said){
+  let v=said.trim();
+  if(el.tagName==='SELECT'){const o=[...el.options].filter(o=>o.value!==''),name=bestName(v,o.map(x=>x.text));v=name?o.find(x=>x.text===name).value:''}
+  else if(el.type==='date')v=spokenDate(v);
+  else if(el.type==='number')v=spokenNumber(v);
+  else if(el.id==='jdr'||el.id==='jcr')v=bestName(v,(cfg.ledgers||[]).map(l=>l[0]));
+  if(!v)return say('Not matched: "'+said+'". Please speak again or select by hand.');
+  el.value=v;say('');el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'));
+}
+window.onSpeech=t=>{const el=micTarget;micTarget=null;if(el)fill(el,t);else $('cmd').value=t};
+$('mic').onclick=()=>{micTarget=null;Android.listen(cfg.lang)};
+for(const id of ['party','pstate','date','vno','ref','refDate','item','qty','rate','gst','disc','freight','fgst',
+  'mtype','mparty','mdate','mamt','mmode','mref','mnote','jtype','jdr','jcr','jdate','jamt','jnote']){
+  const el=$(id),b=document.createElement('button');b.type='button';b.className='sec';b.textContent='🎤';
+  b.setAttribute('aria-label','Speak');b.style.cssText='min-height:38px;padding:6px;margin:-6px 0 10px';
+  // English recognition returns Roman letters, which match Tally names
+  b.onclick=e=>{e.preventDefault();micTarget=el;Android.listen(id==='mnote'||id==='jnote'?cfg.lang:'en-IN')};
+  const label=el.closest('label');if(label)label.append(b);else el.after(b);
+}
