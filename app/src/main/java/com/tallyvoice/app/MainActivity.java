@@ -173,6 +173,11 @@ public class MainActivity extends Activity {
         public void exit() { finish(); }
 
         @JavascriptInterface
+        public void recognize(String strokes) {
+            InkReader.read(strokes, (text, error) -> js("window.onInk(" + JSONObject.quote(text) + "," + JSONObject.quote(error) + ")"));
+        }
+
+        @JavascriptInterface
         public void listen(String lang) {
             runOnUiThread(() -> {
                 Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);

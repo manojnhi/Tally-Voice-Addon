@@ -1,10 +1,10 @@
 const $=id=>document.getElementById(id);
 const FIELDS=[['address','Company address',''],['gstin','Company GSTIN',''],['gstReg','GST registration name in Tally (e.g. Uttar Pradesh Registration)',''],['tally','Tally URL','http://192.168.1.10:9000'],['company','Company name (exact)',''],['state','Company state','Uttar Pradesh'],
-['gemini','Gemini API key (ya neeche Ollama)',''],['model','Gemini model','gemini-3.5-flash-lite'],['ollama','Ollama URL (key khali ho to)','http://192.168.1.10:11434'],['omodel','Ollama model','qwen2.5:7b'],
+['gemini','Gemini API key (or use Ollama below)',''],['model','Gemini model','gemini-3.5-flash-lite'],['ollama','Ollama URL (if no key)','http://192.168.1.10:11434'],['omodel','Ollama model','qwen2.5:7b'],
 ['lang','Voice language','hi-IN'],['parties','Parties: Name | State | alias | GSTIN',''],['items','Stock: Name | Unit | GST% | alias | HSN',''],
 ['sales','Sales ledger','Sales Account'],['purchase','Purchase ledger','Purchase Account'],['salesRet','Sales Return ledger','Sales Return'],['purRet','Purchase Return ledger','Purchase Return'],
-['outCGST','Output CGST','Output CGST'],['outSGST','Output SGST','Output SGST'],['outIGST','Output IGST','Output IGST'],['inCGST','Input CGST','Input CGST'],['inSGST','Input SGST','Input SGST'],['inIGST','Input IGST','Input IGST'],
-['godown','Godown','Main Location'],['roundoff','Round off total? (yes / blank)',''],['roundLedger','Round off ledger','Round Off'],['freightLedger','Freight ledger','Freight'],['cash','Cash ledger','Cash'],['bank','Bank ledger','Bank Account'],['billwise','Party bill-wise on hai? (yes / khali)','yes']];
+['outCGST','Output CGST','Output CGST'],['outSGST','Output SGST','Output SGST'],['outIGST','Output IGST','Output IGST'],['inCGST','Input CGST','Input CGST'],['inSGST','Input SGST','Input SGST'],['inIGST','Input IGST','Input IGST'],['outUTGST','Output UTGST','Output UTGST'],['inUTGST','Input UTGST','Input UTGST'],
+['gstMode','GST ledger type','common'],['godown','Godown','Main Location'],['roundoff','Round off total? (yes / blank)',''],['roundLedger','Round off ledger','Round Off'],['freightLedger','Freight ledger','Freight'],['cash','Cash ledger','Cash'],['bank','Bank ledger','Bank Account'],['billwise','Party bill-wise enabled? (yes / blank)','yes']];
 const load=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch(e){return f}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 let cfg=Object.fromEntries(FIELDS.map(f=>[f[0],f[2]]));Object.assign(cfg,load('cfg',{}));
@@ -12,14 +12,14 @@ let transcript='',busy=false,seq=0;const waiting={};
 const http=(url,headers,body)=>new Promise(res=>{waiting[++seq]=res;Android.post(seq,url,JSON.stringify(headers),body)});
 window.onHttp=(id,status,text,sent)=>{waiting[id]({status,text,sent});delete waiting[id]};
 window.onSpeech=t=>{$('cmd').value=t};
-window.onSpeechError=()=>say('Phone mein Google speech service nahi mili. Type karein.');
+window.onSpeechError=()=>say('Google speech service not found on this phone. Please type.');
 const say=m=>{$('msg').textContent=tr(m);if(m)window.scrollTo?.(0,0)};
 function log(e){const l=load('log',[]);l.unshift({time:new Date().toISOString(),...e});store('log',l.slice(0,100))}
 const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)};
 
 let S,step=1;
 const fresh=()=>({type:'',items:[],party:'',number:'',vchid:0,unknown:false});
-function opts(sel,list){sel.innerHTML='';[['','-- chunein --'],...list.map((m,i)=>[String(i),m.name])].forEach(([v,n])=>sel.add(new Option(n,v)))}
+function opts(sel,list){sel.innerHTML='';[['','-- select --'],...list.map((m,i)=>[String(i),m.name])].forEach(([v,n])=>sel.add(new Option(n,v)))}
 const draft=()=>({type:S.type,party:$('party').value,date:$('date').value,ref:S.type==='Sales'?'':$('ref').value.trim(),refDate:S.type==='Sales'?'':$('refDate').value,narration:transcript||'Tally Voice app',items:S.items,vno:$('vno').value.trim(),freight:$('freight').value,freightGst:$('fgst').value});
 const calc=()=>compute(draft(),cfg);
 function show(n){
@@ -34,10 +34,10 @@ function reset(){
 }
 function choose(t){S.type=t;$('bill').hidden=t==='Sales';show(2)}
 function list(){
-  const stock=parseItems(cfg.items);$('list').innerHTML=S.items.length?'':'<p>Abhi koi item nahi.</p>';
+  const stock=parseItems(cfg.items);$('list').innerHTML=S.items.length?'':'<p>No items yet.</p>';
   S.items.forEach((it,k)=>{
     const m=stock[num(it.item)],ok=m&&num(it.qty)>0&&num(it.rate)>0&&num(it.gst)>=0,d=document.createElement('div');d.className='row';
-    d.innerHTML=`<span>${esc(m?m.name:it.heard||'?')}<br><small>${ok?`${esc(it.qty)} × ${esc(it.rate)} + GST ${esc(it.gst)}%`:'⚠ Adhoora: Edit dabayein'}</small></span><button class="sec">Edit</button><button class="sec">✕</button>`;
+    d.innerHTML=`<span>${esc(m?m.name:it.heard||'?')}<br><small>${ok?`${esc(it.qty)} × ${esc(it.rate)} + GST ${esc(it.gst)}%`:'⚠ Incomplete: tap Edit'}</small></span><button class="sec">Edit</button><button class="sec">✕</button>`;
     const [e,x]=d.querySelectorAll('button');
     x.onclick=()=>{S.items.splice(k,1);list()};
     e.onclick=()=>{S.items.splice(k,1);for(const f of ['item','qty','rate','gst','disc'])$(f).value=it[f]??'';list()};
@@ -47,7 +47,7 @@ function list(){
 }
 function add(){
   const it={item:$('item').value,qty:$('qty').value,rate:$('rate').value,gst:$('gst').value,disc:$('disc').value};
-  if(it.item===''||!(num(it.qty)>0)||!(num(it.rate)>0)||!(num(it.gst)>=0&&num(it.gst)<=100))return say('Item, qty, rate aur GST % sahi bharein');
+  if(it.item===''||!(num(it.qty)>0)||!(num(it.rate)>0)||!(num(it.gst)>=0&&num(it.gst)<=100))return say('Enter a valid item, qty, rate and GST %');
   S.items.push(it);['item','qty','rate','gst','disc'].forEach(f=>$(f).value='');say('');list();
 }
 function words(n){
@@ -60,13 +60,13 @@ function invoice(c,d=draft(),no=S.number){
   const stock=parseItems(cfg.items),m=x=>x.toFixed(2),paise=Math.round(c.total*100)%100;
   const title={Sales:'TAX INVOICE',Purchase:'PURCHASE VOUCHER','Credit Note':'CREDIT NOTE','Debit Note':'DEBIT NOTE','Sales Order':'SALES ORDER','Purchase Order':'PURCHASE ORDER'}[d.type];
   return `<div class="inv"><h3>${T(title)}</h3><b>${esc(cfg.company)}</b><br>${esc(cfg.address)}<br>GSTIN: ${esc(cfg.gstin||'-')}<hr>
-${T('No.')}: <b>${esc(no||T('Tally se milega'))}</b> &nbsp; ${T('Date')}: ${esc(d.date.split('-').reverse().join('-'))}${d.ref?'<br>'+T('Ref')+': '+esc(d.ref):''}<br>${T('Party')}: <b>${esc(c.party.name)}</b>, ${esc(c.party.state)}<br>GSTIN: ${esc(c.party.gstin||'-')}
+${T('No.')}: <b>${esc(no||T('Assigned by Tally'))}</b> &nbsp; ${T('Date')}: ${esc(d.date.split('-').reverse().join('-'))}${d.ref?'<br>'+T('Ref')+': '+esc(d.ref):''}<br>${T('Party')}: <b>${esc(c.party.name)}</b>, ${esc(c.party.state)}<br>GSTIN: ${esc(c.party.gstin||'-')}
 <table><tr><th>${T('Item')} / HSN</th><th>${T('Qty')}</th><th>${T('Rate')}</th><th>GST</th><th>${T('Amount')}</th></tr>${c.items.map(i=>`<tr><td>${esc(i.name)}<br><small>${esc(stock.find(s=>s.name===i.name)?.hsn||'')}</small></td><td>${i.qty} ${esc(i.unit)}</td><td>${m(i.rate)}${i.disc?'<br><small>-'+i.disc+'%</small>':''}</td><td>${i.gst}%</td><td>${m(i.amount)}</td></tr>`).join('')}
 <tr><td colspan="4">${T('Subtotal')}</td><td>${m(c.subtotal)}</td></tr>${c.freight?`<tr><td colspan="4">Freight</td><td>${m(c.freight)}</td></tr>`:''}${Object.entries(c.taxes).map(([k,v])=>`<tr><td colspan="4">${esc(k)}</td><td>${m(v)}</td></tr>`).join('')}${c.round?`<tr><td colspan="4">Round Off</td><td>${m(c.round)}</td></tr>`:''}<tr><th colspan="4">${T('TOTAL')} ₹</th><th>${m(c.total)}</th></tr></table>
 Rupees ${words(Math.floor(Math.round(c.total*100)/100))}${paise?' and '+words(paise)+' Paise':''} Only<br><br><div style="text-align:right">For ${esc(cfg.company)}<br><br>${T('Authorised Signatory')}</div></div>`;
 }
 function generate(){
-  if($('item').value!=='')return say('Form wala item pehle "Item add karein" se jodein');
+  if($('item').value!=='')return say('First add the item in the form using "Add item"');
   const c=calc();if(c.errors.length)return say(c.errors.join('\n'));
   $('draftinv').innerHTML=invoice(c);$('post').disabled=false;show(4);
 }
@@ -80,15 +80,15 @@ async function getNumber(){
   const{d,c}=S.view;
   if(!S.number){S.number=await fetchNumber(S.vchid,d.date);if(S.number)dbPut(S.dbid,'posted',{...S.view,no:S.number,vchid:S.vchid})}
   $('final').innerHTML=invoice(c,d,S.number);$('renum').hidden=!!S.number||!S.vchid;
-  say(S.number?'':'Voucher post ho gaya, par number nahi mila. Tally mein dekhein.');
+  say(S.number?'':'Voucher posted, but its number was not received. Check Tally.');
 }
 async function send(){
   if(busy)return;const d=draft(),c=calc();if(c.errors.length)return say(c.errors.join('\n'));
   busy=true;$('post').disabled=true;
   const key=[cfg.company,d.type,c.party.name,d.ref,d.date,c.total].join('|');
-  const warn=S.unknown?'⚠ Pehle Day Book check karein!\n':load('sent',[]).includes(key)?'⚠ Aisa hi voucher pehle bheja ja chuka hai!\n':'';
-  if(!await ask(`${warn}${d.type}: ${c.party.name}\nTotal ₹${c.total.toFixed(2)}\n\nTally mein post karein?`)){busy=false;$('post').disabled=false;return log({status:'CANCELLED'})}
-  say('Tally ko bhej raha hoon...');
+  const warn=S.unknown?'⚠ Check the Day Book first!\n':load('sent',[]).includes(key)?'⚠ A similar voucher has already been sent!\n':'';
+  if(!await ask(`${warn}${d.type}: ${c.party.name}\nTotal ₹${c.total.toFixed(2)}\n\nPost to Tally?`)){busy=false;$('post').disabled=false;return log({status:'CANCELLED'})}
+  say('Sending to Tally...');
   const v={company:cfg.company,d,c};S.dbid=dbPut(S.dbid,'unknown',v);
   const xml=buildXml(d,c,{...cfg,billwise:(c.party.billwise||cfg.billwise).toLowerCase()==='yes'});
   const res=await http(cfg.tally,{'Content-Type':'text/xml; charset=utf-8'},xml),st=tallyStatus(res.status,res.text,res.sent);
@@ -96,14 +96,14 @@ async function send(){
   if(st!=='FAILED')store('sent',[key,...load('sent',[])].slice(0,500));
   if(st==='FAILED'&&!S.unknown){if(S.saved)dbPut(S.dbid,'pending',v);else{Android.dbDelete(S.dbid);S.dbid=0}}
   if(st==='SUCCESS'){S.vchid=Number((res.text.match(/<LASTVCHID>\s*(\d+)/)||[])[1]||0);S.view=v;dbPut(S.dbid,'posted',{...v,vchid:S.vchid});show(5);await getNumber()}
-  else{S.unknown=S.unknown||st==='UNKNOWN';$('post').disabled=false;say(S.unknown?'⚠ Jawab nahi aaya. Dobara bhejne se PEHLE Tally Day Book check karein.':'❌ Post nahi hua: '+res.text.slice(0,300))}
+  else{S.unknown=S.unknown||st==='UNKNOWN';$('post').disabled=false;say(S.unknown?'⚠ No response. Check the Tally Day Book BEFORE sending again.':'❌ Not posted: '+res.text.slice(0,300))}
   busy=false;
 }
 async function understand(img){
   img=typeof img==='string'?img:'';
   if(img&&!cfg.gemini.trim())return say('Bill photo needs a Gemini API key in Settings');
-  const text=img?'Purchase bill photo':$('cmd').value.trim();if(!text)return say('Pehle command bolein ya likhein');
-  $('go').disabled=true;say('Samajh raha hoon...');
+  const text=img?'Purchase bill photo':$('cmd').value.trim();if(!text)return say('Speak or type a command first');
+  $('go').disabled=true;say('Understanding...');
   const prompt=`Convert this Hindi/Hinglish accounting command to JSON only. Today is ${today()}.
 {"voucher_type":"Sales|Purchase|Debit Note|Credit Note|Receipt|Payment|Contra|Journal|Unclear","party_name":"","amount":null,"mode":"Cash|Bank","debit_ledger":"","credit_ledger":"","date":"YYYY-MM-DD","ref_number":"","ref_date":"","items":[{"name":"","qty":null,"rate":null,"gst_percent":null}]}
 becho=Sales, kharido=Purchase, customer return=Credit Note, supplier ko wapas=Debit Note, paisa mila=Receipt, paisa diya=Payment. Never guess: not spoken means null or "". rate is per unit. Names in Roman letters.
@@ -123,12 +123,12 @@ ${img?'Read the attached supplier bill. voucher_type is Purchase, party_name is 
       $('mtype').value=p.voucher_type;$('mparty').value=i<0?'':String(i);$('mamt').value=p.amount??'';$('mmode').value=p.mode==='Bank'?'Bank':'Cash';$('mdate').value=p.date||today();$('mnote').value=text;
       say('Please check party and amount before posting');$('go').disabled=false;return;
     }
-    if(!TYPES.includes(p.voucher_type))throw new Error('Voucher type clear nahi. Upar button se chunein.');
+    if(!TYPES.includes(p.voucher_type))throw new Error('Voucher type is unclear. Choose it with a button above.');
     reset();transcript=text;const stock=parseItems(cfg.items),pi=match(p.party_name,parseParties(cfg.parties));
     $('date').value=p.date||today();$('ref').value=p.ref_number||'';$('refDate').value=p.ref_date||'';$('party').value=pi<0?'':String(pi);
     S.type=p.voucher_type;
     S.items=(Array.isArray(p.items)?p.items:[]).map(i=>{const k=match(i.name,stock);return{heard:i.name,item:k<0?'':String(k),qty:i.qty??'',rate:i.rate??'',gst:i.gst_percent??stock[k]?.gst??''}});
-    list();choose(S.type);say('Suna party: '+(p.party_name||'-')+'. Check karein.');log({status:'PARSED',transcript:text,parsed:p});
+    list();choose(S.type);say('Suna party: '+(p.party_name||'-')+'. Please check.');log({status:'PARSED',transcript:text,parsed:p});
   }catch(e){say(e.message);log({status:'ERROR',transcript:text,error:e.message})}
   $('go').disabled=false;
 }
@@ -143,17 +143,18 @@ window.goBack=()=>{
   if(step>1)return show(step-1);
   Android.exit();
 };
-const AUTO=['parties','items','billwise'],BASIC=['tally','company','state','address','gstin','gstReg','gemini'],SHOWN=FIELDS.filter(f=>!AUTO.includes(f[0]));
-const fieldHtml=f=>`<label>${f[1]}<input id="s_${f[0]}" ${f[0]==='gemini'?'type="password"':''}></label>`;
-$('fields').innerHTML=BASIC.map(k=>fieldHtml(SHOWN.find(f=>f[0]===k))).join('')+'<details><summary>Advanced (ledger aur AI ke naam)</summary><p></p>'+SHOWN.filter(f=>!BASIC.includes(f[0])).map(fieldHtml).join('')+'</details>';
+const AUTO=['parties','items','billwise'],BASIC=['tally','company','state','address','gstin','gstReg','gstMode','gemini'],SHOWN=FIELDS.filter(f=>!AUTO.includes(f[0]));
+const GST_MODES=[['common','Common'],['half','Rate-wise']];
+const fieldHtml=f=>f[0]==='gstMode'?`<label>${f[1]}<select id="s_gstMode">${GST_MODES.map(m=>`<option value="${m[0]}">${m[1]}</option>`).join('')}</select></label>`:`<label>${f[1]}<input id="s_${f[0]}" ${f[0]==='gemini'?'type="password"':''}></label>`;
+$('fields').innerHTML=BASIC.map(k=>fieldHtml(SHOWN.find(f=>f[0]===k))).join('')+'<details><summary>Advanced Settings</summary><p></p>'+SHOWN.filter(f=>!BASIC.includes(f[0])).map(fieldHtml).join('')+'</details>';
 SHOWN.forEach(f=>$('s_'+f[0]).value=cfg[f[0]]);
 document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{if(S.type!==b.dataset.t)transcript='';choose(b.dataset.t);list()});
 document.querySelectorAll('.back').forEach(b=>b.onclick=()=>goBack());
-$('n2').onclick=()=>{const p=parseParties(cfg.parties)[num($('party').value)];if(!p||!p.state)return say('Party chunein (Settings mein uska state bhi ho)');if(!validDate($('date').value))return say('Date bharein');list();show(3)};
+$('n2').onclick=()=>{const p=parseParties(cfg.parties)[num($('party').value)];if(!p||!p.state)return say('Select a party (its state must be set)');if(!validDate($('date').value))return say('Enter the date');list();show(3)};
 $('item').onchange=()=>{const m=parseItems(cfg.items)[num($('item').value)];$('gst').value=m?m.gst:''};
 $('add').onclick=add;$('gen').onclick=generate;$('post').onclick=send;$('new').onclick=reset;$('renum').onclick=getNumber;
 $('print').onclick=()=>Android.print((S.type+' '+S.number).trim());
-$('mic').onclick=()=>Android.listen(cfg.lang);$('go').onclick=understand;
+$('mic').onclick=()=>voice(cfg.lang);$('go').onclick=understand;
 $('gear').onclick=()=>{if(!busy)settings()};$('close').onclick=()=>show(step);
 const saveSettings=()=>{SHOWN.forEach(f=>cfg[f[0]]=$('s_'+f[0]).value.trim());store('cfg',cfg);reset();settings()};
 $('showlog').onclick=()=>$('log').value=JSON.stringify(load('log',[]),null,1);
@@ -163,9 +164,9 @@ const val=(el,...tags)=>tags.flatMap(t=>all(el,t)).map(e=>e.textContent.trim()).
 async function tallyList(type,fetch,group){
   const x=`<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>TVList</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>${esc(cfg.company)}</SVCURRENTCOMPANY></STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME="TVList"><TYPE>${type}</TYPE>${group?`<CHILDOF>${group}</CHILDOF><BELONGSTO>Yes</BELONGSTO>`:''}<FETCH>${fetch}</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
   const r=await http(cfg.tally,{'Content-Type':'text/xml; charset=utf-8'},x);
-  if(r.status!==200)throw new Error('Tally se connect nahi hua: '+r.text.slice(0,200));
+  if(r.status!==200)throw new Error('Could not connect to Tally: '+r.text.slice(0,200));
   const d=new DOMParser().parseFromString(clean(r.text),'text/xml');
-  if(d.getElementsByTagName('parsererror').length)throw new Error('Tally ka data padha nahi gaya');
+  if(d.getElementsByTagName('parsererror').length)throw new Error('Could not read Tally data');
   const bad=val(d,'LINEERROR');if(bad)throw new Error('Tally: '+bad);
   return all(d,type==='Ledger'?'LEDGER':'STOCKITEM').filter(e=>e.getAttribute('NAME'));
 }
@@ -173,12 +174,12 @@ const field=s=>String(s).replace(/[|\r\n]+/g,' ').trim();
 const partyText=a=>a.map(p=>[p.name,p.state,p.aliases.join(', '),p.gstin,p.billwise].join(' | ')).join('\n');
 let syncing=false;
 async function sync(quiet){
-  if(syncing||busy)return;syncing=true;if(!quiet)say('Tally se data aa raha hai...');
+  if(syncing||busy)return;syncing=true;if(!quiet)say('Loading data from Tally...');
   try{
     const f='NAME,LEDSTATENAME,PARTYGSTIN,ISBILLWISEON,LEDMAILINGDETAILS.*,LEDGSTREGDETAILS.*';
     const led=[...await tallyList('Ledger',f,'Sundry Debtors'),...await tallyList('Ledger',f,'Sundry Creditors')];
     const stk=await tallyList('StockItem','NAME,BASEUNITS,GSTDETAILS.*,HSNDETAILS.*');
-    if(!led.length&&!stk.length)throw new Error('Tally se koi party/item nahi mila. Company ka naam check karein.');
+    if(!led.length&&!stk.length)throw new Error('No party or item found in Tally. Check the company name.');
     if(quiet&&(S.type||!$('set').hidden||!$('hist').hidden))return;
     const oldP=parseParties(cfg.parties),oldI=parseItems(cfg.items);let skipped=0;
     const usable=e=>{const ok=!/[|\r\n]/.test(e.getAttribute('NAME'));if(!ok)skipped++;return ok};
@@ -191,7 +192,7 @@ async function sync(quiet){
     pickDefaults();
     cfg.parties=partyText(parties);cfg.items=items.join('\n');store('cfg',cfg);
     const open=!$('set').hidden;reset();if(open)settings();
-    say(`✅ ${parties.length} party aur ${items.length} items aa gaye`+(skipped?` (${skipped} naam "|" ki wajah se chhode)`:''));
+    say(`✅ ${parties.length} parties and ${items.length} items loaded`+(skipped?` (${skipped} names skipped because of "|")`:''));
   }catch(e){if(!quiet)say(e.message)}
   finally{syncing=false}
 }
@@ -202,7 +203,7 @@ $('party').onchange=()=>{const p=parseParties(cfg.parties)[num($('party').value)
 const next=$('n2').onclick;
 $('n2').onclick=()=>{const a=parseParties(cfg.parties),p=a[num($('party').value)],v=field($('pstate').value);
   if(p&&!p.state&&v){p.state=v;cfg.parties=partyText(a);store('cfg',cfg)}
-  if(p&&!p.state){$('stbox').hidden=false;return say('Is party ka state bharein')}next()};
+  if(p&&!p.state){$('stbox').hidden=false;return say('Enter this party’s state')}next()};
 const oldChoose=choose;choose=t=>{oldChoose(t);$('party').onchange()};
 $('sync').onclick=()=>{saveSettings();sync()};
 function tab(id){['navhome','navhist','gear'].forEach(i=>$(i).className=i===id?'on':'')}
@@ -218,7 +219,7 @@ const rows=()=>JSON.parse(Android.dbAll()).map(r=>({...JSON.parse(r.data),id:r.i
 const dbPut=(id,status,v)=>Android.dbSave(String(id||0),status,JSON.stringify({company:v.company,d:v.d,c:v.c,no:v.no||'',vchid:v.vchid||0,error:v.error||''}));
 const vkey=v=>[v.company,v.d.type,v.c.party.name,v.d.ref,v.d.date,v.c.total].join('|');
 async function postRow(r){
-  if(r.company!==cfg.company){say(T('Ye voucher doosri company ka hai: ')+r.company);return{st:'FAILED'}}
+  if(r.company!==cfg.company){say(T('This voucher belongs to another company: ')+r.company);return{st:'FAILED'}}
   dbPut(r.id,'unknown',r); // stays "unknown" if the app closes before Tally replies
   const xml=buildXml(r.d,r.c,{...cfg,billwise:(r.c.party.billwise||cfg.billwise).toLowerCase()==='yes'});
   const res=await http(cfg.tally,{'Content-Type':'text/xml; charset=utf-8'},xml),st=tallyStatus(res.status,res.text,res.sent);
@@ -230,13 +231,13 @@ async function postRow(r){
 }
 async function postMany(list){
   if(busy||!list.length)return;busy=true;
-  const risky=list.some(r=>r.status==='unknown')?'⚠ Pehle Day Book check karein!\n':list.some(r=>load('sent',[]).includes(vkey(r)))?'⚠ Aisa hi voucher pehle bheja ja chuka hai!\n':'';
-  if(await ask(`${risky}${list.length}${T(' voucher post karein?')}\n₹${list.reduce((s,r)=>s+r.c.total,0).toFixed(2)}`)){
+  const risky=list.some(r=>r.status==='unknown')?'⚠ Check the Day Book first!\n':list.some(r=>load('sent',[]).includes(vkey(r)))?'⚠ A similar voucher has already been sent!\n':'';
+  if(await ask(`${risky}${list.length}${T(' voucher(s): post now?')}\n₹${list.reduce((s,r)=>s+r.c.total,0).toFixed(2)}`)){
     let done=0,problem='';
     for(const r of list){
-      say('Tally ko bhej raha hoon...');const{st,res}=await postRow(r);
+      say('Sending to Tally...');const{st,res}=await postRow(r);
       if(st==='SUCCESS'){done++;continue}
-      problem=res?T('❌ Post nahi hua: ')+res.text.slice(0,200):$('msg').textContent;
+      problem=res?T('❌ Not posted: ')+res.text.slice(0,200):$('msg').textContent;
       if(st==='UNKNOWN'||res?.status===0)break; // no connection: stop the batch
     }
     history_();say(`${done}/${list.length}${T(' voucher post hue')}${problem?'\n'+problem:''}`);
@@ -249,7 +250,7 @@ function history_(){
   const shown=all.filter(r=>(!f||r.status===f)&&[r.c.party.name,r.d.type,r.d.date.split('-').reverse().join('-'),r.no].join(' ').toLowerCase().split('\n').some(t=>has(t,q)));
   $('postsel').disabled=true;$('postsel').onclick=()=>postMany(pending.filter(r=>picked.has(r.id)).reverse());
   $('postall').disabled=!pending.length;$('postall').onclick=()=>postMany([...pending].reverse());
-  $('hlist').innerHTML=all.length?'':'<p>Abhi koi voucher nahi.</p>';
+  $('hlist').innerHTML=all.length?'':'<p>No vouchers yet.</p>';
   for(const r of shown){
     const el=document.createElement('div');el.className='card';
     el.innerHTML=`<b><span>${esc(r.d.type)}</span> ${esc(r.no)}</b> · <small>${{pending:'Pending',posted:'Posted',unknown:'Check Day Book',cancelled:'Cancelled'}[r.status]}</small><br>${esc(r.c.party.name)}, ${esc(r.d.date.split('-').reverse().join('-'))}<br><b>₹${r.c.total.toFixed(2)}</b><div class="two"></div>`;
@@ -260,7 +261,7 @@ function history_(){
       x.firstChild.onchange=e=>{e.target.checked?picked.add(r.id):picked.delete(r.id);$('postsel').disabled=!picked.size};el.prepend(x)}
     if(r.status==='unknown')button('Mark posted',()=>{dbPut(r.id,'posted',r);history_()});
     if(r.status==='posted')button('Print',()=>{reset();Object.assign(S,{type:r.d.type,view:r,number:r.no,vchid:r.vchid,dbid:r.id});show(5);$('final').innerHTML=invoice(r.c,r.d,r.no);$('renum').hidden=!!r.no||!r.vchid;translate()});
-    button('Delete',async()=>{if(await ask('Sirf app se hatega, Tally se nahi. Delete karein?')){Android.dbDelete(r.id);history_()}});
+    button('Delete',async()=>{if(await ask('Remove from this app only (not from Tally)?')){Android.dbDelete(r.id);history_()}});
     $('hlist').append(el);
   }
   translate();
@@ -268,7 +269,7 @@ function history_(){
 function keep(){
   if(busy)return;const c=calc();if(c.errors.length)return say(c.errors.join('\n'));
   dbPut(S.dbid,S.unknown?'unknown':'pending',{company:cfg.company,d:draft(),c});
-  reset();history_();say('Voucher save ho gaya');
+  reset();history_();say('Voucher saved');
 }
 $('keep').onclick=keep;
 $('hq').oninput=$('hf').onchange=()=>history_();
@@ -307,9 +308,6 @@ window.onRestore=text=>{try{
   if(!cfg.company&&b.cfg){Object.assign(cfg,b.cfg);store('cfg',cfg);SHOWN.forEach(f=>$('s_'+f[0]).value=cfg[f[0]]??'');reset()}
   history_();say(n+' voucher(s) restored');
 }catch(e){say('This is not a valid backup file')}};
-$('uilang').value=ui;
-$('uilang').onchange=()=>{ui=$('uilang').value;try{localStorage.setItem('ui',ui)}catch(e){}say('');list();translate();
-  if(step===4)$('draftinv').innerHTML=invoice(calc());if(step===5)$('final').innerHTML=invoice(S.view.c,S.view.d,S.number)};
 reset();if(!cfg.company)settings();else sync(true);translate();
 
 $('share').onclick=()=>Android.sharePdf((S.type+' '+S.number).trim().replace(/[\\/]/g,'-'),'<style>body{margin:8px;font:13px sans-serif}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #ccc;padding:4px;text-align:right}td:first-child,th:first-child{text-align:left}h3{text-align:center}</style>'+$('final').innerHTML);
@@ -443,6 +441,7 @@ async function cancelRow(r){
   busy=false;
 }
 $('rday').onclick=()=>run(async()=>{
+  if($('rdate').value&&!validDate($('rdate').value))throw new Error('Date is invalid. Type it as DD-MM-YYYY');
   const day=($('rdate').value||today()).replace(/-/g,'');
   const list=await query('Voucher','DATE,VOUCHERTYPENAME,VOUCHERNUMBER,PARTYLEDGERNAME,AMOUNT,ISCANCELLED','',day,day);
   table(list.filter(e=>val(e,'DATE')===day&&val(e,'ISCANCELLED')!=='Yes').map(e=>[val(e,'VOUCHERTYPENAME')+' '+val(e,'VOUCHERNUMBER'),val(e,'PARTYLEDGERNAME'),drcr(val(e,'AMOUNT'))]));
@@ -451,7 +450,7 @@ $('rgst').onclick=()=>run(async()=>table((await query('Ledger','NAME,CLOSINGBALA
 $('freight').oninput=$('fgst').oninput=()=>list();
 
 const LEDGER_KEYS={sales:'Sales Accounts',purchase:'Purchase Accounts',salesRet:'Sales Accounts',purRet:'Purchase Accounts',cash:'Cash-in-Hand',bank:'Bank Accounts',
-  outCGST:'Duties & Taxes',outSGST:'Duties & Taxes',outIGST:'Duties & Taxes',inCGST:'Duties & Taxes',inSGST:'Duties & Taxes',inIGST:'Duties & Taxes',freightLedger:'',roundLedger:''};
+  outCGST:'Duties & Taxes',outSGST:'Duties & Taxes',outIGST:'Duties & Taxes',inCGST:'Duties & Taxes',inSGST:'Duties & Taxes',inIGST:'Duties & Taxes',outUTGST:'Duties & Taxes',inUTGST:'Duties & Taxes',freightLedger:'',roundLedger:''};
 // If a configured name is not in Tally, use the group's ledger only when there is exactly one.
 function pickDefaults(){
   for(const [k,group] of Object.entries(LEDGER_KEYS)){
@@ -460,13 +459,13 @@ function pickDefaults(){
     if(hit.length===1&&k!=='salesRet'&&k!=='purRet'){cfg[k]=hit[0][0];$('s_'+k).value=cfg[k]}
   }
 }
-function pick(input){
+function pick(input,done){
   const list=cfg.ledgers||[];if(!list.length)return;
   $('plist').innerHTML='';$('psearch').value='';$('picker').hidden=false;
   const draw=()=>{const q=$('psearch').value.toLowerCase();$('plist').innerHTML='';
     for(const [name,group] of list.filter(l=>has(l[0],q)).slice(0,100)){
       const b=document.createElement('button');b.className='sec';b.textContent=name+' ('+group+')';
-      b.onclick=()=>{input.value=name;$('picker').hidden=true};$('plist').append(b)}};
+      b.onclick=()=>{input.value=name;$('picker').hidden=true;done&&done()};$('plist').append(b)}};
   $('psearch').oninput=draw;draw();
 }
 $('pclose').onclick=()=>$('picker').hidden=true;
@@ -508,7 +507,7 @@ function fill(el,said){
   el.value=v;say('');el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'));
 }
 window.onSpeech=t=>{const el=micTarget;micTarget=null;if(el)fill(el,t);else $('cmd').value=t};
-$('mic').onclick=()=>{micTarget=null;Android.listen(cfg.lang)};
+$('mic').onclick=()=>{micTarget=null;voice(cfg.lang)};
 function has(text,q){const t=norm(text);return norm(q).split(' ').every(w=>t.includes(w))}
 function narrow(box,sel){
   const el=$(sel);if(!el._all||!el._all.includes(el.options[0]))el._all=[...el.options];
@@ -518,22 +517,229 @@ function narrow(box,sel){
   if(el.value!==old)el.onchange?.();
 }
 const search=$('fparty').cloneNode();search.id='fmparty';search.placeholder='Search party';$('mparty').closest('label').before(search);
-const SEARCH={party:'fparty',item:'fitem',mparty:'fmparty'};
+const SEARCH={};
 for(const [sel,box] of Object.entries(SEARCH))$(box).oninput=()=>narrow(box,sel);
 function addMic(id){
   const el=$(id),wrap=document.createElement('span'),b=document.createElement('button');
   wrap.style.cssText='display:block;position:relative';el.before(wrap);wrap.append(el,b);
-  b.type='button';b.textContent='🎤';b.setAttribute('aria-label','Speak');
+  b.type='button';b.innerHTML='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" style="vertical-align:middle;pointer-events:none"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';b.setAttribute('aria-label','Speak');
   const right=el.tagName==='SELECT'?28:el.type==='date'?40:2;
   b.style.cssText=`position:absolute;right:${right}px;top:5px;bottom:12px;width:40px;min-height:0;margin:0;padding:0;background:none;color:var(--ink)`;
   el.style.paddingRight=(right+42)+'px';
-  b.onclick=e=>{e.preventDefault();micTarget=el;Android.listen(id==='mnote'||id==='jnote'?cfg.lang:'en-IN')};
+  b.onclick=e=>{e.preventDefault();micTarget=el;voice(id==='mnote'||id==='jnote'?cfg.lang:'en-IN')};
 }
-['fparty','fitem','fmparty','hq','psearch','party','pstate','date','vno','ref','refDate','item','qty','rate','gst','disc','freight','fgst',
-  'mtype','mparty','mdate','mamt','mmode','mref','mnote','jtype','jdr','jcr','jdate','jamt','jnote'].forEach(addMic);
+['qty','rate','mamt','mnote','jdr','jcr','jamt','jnote'].forEach(addMic);
 const directFill=fill;
 fill=function(el,said){
   const box=SEARCH[el.id];if(!box)return directFill(el,said);
   $(box).value=said.trim();narrow(box,el.id);
   const n=el.options.length-1;say(n===1?'':n?n+' matches. Choose from the list.':'No match for "'+said+'"');
 };
+
+// Create the missing GST ledgers in Tally for the selected mode. Tap twice to confirm.
+const GST_RATES=[0.25,1.5,3,5,18,40];
+let gstArmed=0;
+$('mkgst').onclick=()=>{
+  if(busy)return;
+  if(Date.now()-gstArmed>8000){gstArmed=Date.now();return say('If the company and type are correct, tap again. New ledgers will be created in Tally.')}
+  gstArmed=0;saveSettings();
+  run(async()=>{
+    if(!cfg.company)throw new Error('Choose a company first');
+    const fetchLedgers=async()=>cfg.ledgers=(await query('Ledger','NAME,PARENT')).filter(e=>e.getAttribute('NAME')).map(e=>[e.getAttribute('NAME'),val(e,'PARENT')]);
+    await fetchLedgers();
+    const key=s=>s.toLowerCase().replace(/[\s@]+/g,''),want=new Map();
+    for(const out of [true,false])for(const h of ['CGST',localHead(cfg.state),'IGST'])for(const r of cfg.gstMode==='half'?GST_RATES:[0]){
+      const l=gstLedger(cfg,out,h,r),exists=cfg.ledgers.some(x=>key(x[0])===key(l.name));
+      if(!exists&&(cfg.gstMode!=='half'||l.error))want.set(l.name,h);
+    }
+    let made=0;const failed=[];
+    for(const [name,h] of want){
+      try{await createMaster(`<LEDGER NAME="${esc(name)}" ACTION="Create">${tag('NAME',name)}${tag('PARENT','Duties & Taxes')}${tag('TAXTYPE','GST')}${tag('GSTDUTYHEAD',h==='SGST'||h==='UTGST'?'SGST/UTGST':h)}</LEDGER>`);made++}
+      catch(e){failed.push(name)}
+    }
+    await fetchLedgers();store('cfg',cfg);
+    say(`${made} GST ledgers created`+(failed.length?`, not created: ${failed.join(', ')}`:'')+(want.size?'':' (all already exist)'));
+  });
+};
+
+
+// Advanced Settings: in rate-wise mode, extra ledger choice per rate (common ledger boxes stay visible)
+const gstBox=document.createElement('div');
+$('fields').querySelector('details').append(gstBox);
+function keep(key,v){cfg.gstMap={...cfg.gstMap,[key]:v.trim()};store('cfg',cfg)}
+function drawGstMap(){
+  gstBox.innerHTML='';if($('s_gstMode').value!=='half')return;
+  gstBox.innerHTML='<p><b>Rate-wise GST ledgers</b> (leave blank to match automatically)</p>';
+  for(const r of GST_RATES){
+    const d=document.createElement('details');d.innerHTML=`<summary>GST ${r}%</summary>`;
+    for(const [dir,title] of [['out','Output (Sales)'],['in','Input (Purchase)']])for(const h of ['CGST',localHead($('s_state').value),'IGST']){
+      const key=`${dir}|${h}|${r}`,label=document.createElement('label'),input=document.createElement('input'),b=document.createElement('button');
+      label.textContent=`${title} ${h} ${h==='IGST'?r:r/2}%`;input.value=(cfg.gstMap||{})[key]||'';
+      input.oninput=()=>keep(key,input.value);
+      b.type='button';b.className='sec';b.textContent='Choose from Tally';
+      b.onclick=()=>{if(!(cfg.ledgers||[]).length)return say('Connect to Tally first to load ledgers');pick(input,()=>keep(key,input.value))};
+      label.append(input);d.append(label,b);
+    }
+    gstBox.append(d);
+  }
+}
+$('s_gstMode').onchange=$('s_state').onchange=drawGstMap;
+drawGstMap();
+
+// Match spoken or typed words anywhere in the name, in any order. All words first, else the most words.
+function wordSearch(q,opts){
+  const words=norm(q).split(' ').filter(Boolean);if(!words.length)return opts;
+  const scored=opts.map(o=>{const n=norm(o.text),j=n.replace(/ /g,'');
+    return {o,s:words.filter(w=>[w,w.length>3?w.replace(/s$/,''):w].some(x=>n.includes(x)||j.includes(x))).length}});
+  const best=Math.max(0,...scored.map(x=>x.s));
+  return best?scored.filter(x=>x.s===best).map(x=>x.o):[];
+}
+// Party name box is also the search box: type, then tap a match. The hidden select keeps the value.
+for(const [boxId,selId] of [['fparty','party'],['fmparty','mparty'],['fitem','item']]){
+  const box=$(boxId),sel=$(selId),label=sel.closest('label'),drop=document.createElement('div');
+  const text=()=>sel.value?sel.options[sel.selectedIndex].text:'';
+  sel.style.display='none';sel.before(box);label.after(drop);box.placeholder=selId==='item'?'Type to search item':'Type to search party';box.autocomplete='off';
+  const draw=q=>{
+    drop.innerHTML='';
+    for(const o of wordSearch(q,[...sel.options].filter(o=>o.value)).slice(0,30)){
+      const b=document.createElement('button');b.type='button';b.className='sec';b.textContent=o.text;b.style.cssText='display:block;width:100%;text-align:left';
+      b.onclick=()=>{sel.value=o.value;box.value=o.text;drop.innerHTML='';sel.dispatchEvent(new Event('change'))};drop.append(b);
+    }
+  };
+  box.oninput=()=>{if(sel.value&&box.value!==text()){sel.value='';sel.dispatchEvent(new Event('change'))}draw(box.value)};
+  box.onfocus=()=>{box.select();draw('')};
+  box.onblur=()=>setTimeout(()=>{drop.innerHTML='';box.value=text()},250);
+  // one mic on the box: the spoken name picks a party, else shows the close matches
+  addMic(boxId);box.nextElementSibling.onclick=e=>{e.preventDefault();micTarget=sel;voice('en-IN')};
+  const otherFill=fill;
+  fill=(el,said)=>{
+    if(el!==sel)return otherFill(el,said);
+    const opts=[...sel.options].filter(o=>o.value),found=wordSearch(said,opts),exact=opts.find(o=>norm(o.text)===norm(said)),hit=exact||(found.length===1?found[0]:null);
+    if(hit){sel.value=hit.value;box.value=hit.text;drop.innerHTML='';say('');sel.dispatchEvent(new Event('change'))}
+    else{box.focus();box.value=said.trim();draw(box.value)}
+  };
+  // voice, edit and reset set the select directly, so copy its name into the box
+  let last='';setInterval(()=>{const t=text();if(t!==last){last=t;box.value=t;drop.innerHTML=''}},300);
+}
+
+// Short dates are completed with the current month and year: 5, 5/12, 0512, 051226, 5-12-26
+function shortDate(t){
+  t=t.trim();let d,m,y,x;
+  if(/^\d{1,2}$/.test(t))d=t;
+  else if((x=t.match(/^(\d{1,2})(\d\d)$/))||(x=t.match(/^(\d\d)(\d\d)(\d\d|\d{4})$/))||(x=t.match(/^(\d{1,2})[-\/. ](\d{1,2})(?:[-\/. ](\d\d|\d{4}))?[-\/. ]?$/)))[,d,m,y]=x;
+  else return '';
+  const now=today().split('-');m=m||now[1];y=y?(y.length===2?'20'+y:y):now[0];
+  return `${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`;
+}
+// Spoken date: today, yesterday, tomorrow, "5 December", "December 5 2026", "5 12"
+function spokenAnyDate(said){
+  const s=said.toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g,'$1').replace(/\bof\b|,/g,' ').replace(/\s+/g,' ').trim();
+  const shift=/\b(yesterday)\b/.test(s)?-1:/\b(tomorrow)\b/.test(s)?1:/\b(today|aaj)\b/.test(s)?0:null;
+  if(shift!==null){const d=new Date(today()+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+shift);return d.toISOString().slice(0,10)}
+  let m=s.match(/^(\d{1,2}) ?([a-z]{3})[a-z]* ?(\d{4}|\d\d)?$/),t='';
+  if(!m){const x=s.match(/^([a-z]{3})[a-z]* ?(\d{1,2})(?: (\d{4}|\d\d))?$/);if(x)m=[0,x[2],x[1],x[3]]}
+  if(m){const mo=MONTHS.indexOf(m[2])+1;if(mo)t=`${m[1]}-${mo}${m[3]?'-'+m[3]:''}`}
+  else t=s;
+  const iso=shortDate(t);return validDate(iso)?iso:'';
+}
+// Dates are typed as DD-MM-YYYY. The original field (hidden) keeps YYYY-MM-DD for the rest of the app;
+// a wrong date is kept as typed there, so the existing date checks reject it.
+for(const el of [...document.querySelectorAll('input[type=date]')]){
+  const box=document.createElement('input'),show=v=>validDate(v)?v.split('-').reverse().join('-'):v;
+  el.type='text';el.style.display='none';el.after(box);
+  box.inputMode='numeric';box.placeholder='DD-MM-YYYY';box.autocomplete='off';box.maxLength=10;
+  let last=el.value;box.value=show(last);
+  box.oninput=()=>{
+    let t=box.value;
+    if(/^\d{8}$/.test(t))box.value=t=t.replace(/(\d\d)(\d\d)(\d{4})/,'$1-$2-$3');
+    const iso=shortDate(t);
+    el.value=last=validDate(iso)?iso:t.trim();
+    el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'));
+  };
+  box.onfocus=()=>setTimeout(()=>box.select(),50);
+  // up / down: one day forward or back (starts from today if the box is empty or wrong)
+  const row=document.createElement('span');row.style.cssText='display:flex;gap:6px;align-items:center';
+  box.before(row);row.append(box);box.style.flex='1';box.style.minWidth='0';
+  for(const [mark,step,name] of [['▼',-1,'Previous day'],['▲',1,'Next day']]){
+    const b=document.createElement('button');b.type='button';b.className='sec';b.textContent=mark;b.setAttribute('aria-label',name);
+    b.style.cssText='width:48px;flex:none;margin:0;padding:0;align-self:stretch';
+    b.onclick=e=>{e.preventDefault();const d=new Date((validDate(el.value)?el.value:today())+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+step);
+      el.value=last=d.toISOString().slice(0,10);box.value=show(last);box.style.borderColor='';say('');
+      el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'))};
+    row.append(b);
+  }
+  const mic=document.createElement('button');mic.type='button';mic.className='sec';mic.innerHTML='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" style="vertical-align:middle;pointer-events:none"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';mic.setAttribute('aria-label','Speak date');
+  mic.style.cssText='width:48px;flex:none;margin:0;padding:0;align-self:stretch';
+  mic.onclick=e=>{e.preventDefault();micTarget=el;voice('en-IN')};row.append(mic);
+  // ▼ ▲ and mic sit inside the right side of the date box
+  row.style.cssText='display:block;position:relative';box.style.width='100%';box.style.boxSizing='border-box';box.style.paddingRight='118px';
+  [...row.querySelectorAll('button')].forEach((b,i)=>{b.style.cssText=`position:absolute;right:${[76,40,4][i]}px;top:0;bottom:0;width:36px;min-height:0;margin:auto 0;height:36px;padding:0;background:none;border:0;color:var(--ink)`});
+  // keep the buttons centred on the box, not on its margins
+  box.style.marginTop=box.style.marginBottom='0';row.style.margin='5px 0 12px';
+  const otherFill=fill;
+  fill=(target,said)=>{
+    if(target!==el)return otherFill(target,said);
+    const v=spokenAnyDate(said);if(!v)return say('Not matched: "'+said+'". Say it like 5 December');
+    el.value=last=v;box.value=show(v);box.style.borderColor='';say('');el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'));
+  };
+  box.onkeydown=e=>{if(e.key==='Enter')box.blur()};
+  box.onblur=()=>{if(validDate(el.value))box.value=show(el.value);const bad=el.value&&!validDate(el.value);box.style.borderColor=bad?'var(--bad)':'';if(bad)say('Date is invalid. Type it as DD-MM-YYYY')};
+  setInterval(()=>{if(el.value!==last){last=el.value;box.value=show(last);box.style.borderColor=''}},300);
+}
+
+// Write with finger or pen: a pad opens under the field, and the text goes where the mic's text would go
+let penMode=false,penTarget=null,pad=null;
+function voice(lang){if(!penMode)Android.listen(lang)}
+const PEN='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/></svg>';
+function penButton(){const b=document.createElement('button');b.type='button';b.className='sec';b.innerHTML=PEN;b.setAttribute('aria-label','Write');return b}
+// The field itself becomes the writing area: it grows and a see-through layer on it takes the ink
+function openPad(host,target){
+  const again=pad&&pad.after===host;closePad();if(again)return;
+  const field=[...host.querySelectorAll('input,textarea')].find(x=>x.style.display!=='none'),height=field.style.height,position=host.style.position;
+  host.style.position='relative';field.style.height='120px';field.blur();
+  const box=document.createElement('span'),c=document.createElement('canvas'),close=document.createElement('button');
+  box.style.cssText='position:absolute;left:0;right:0;top:0;bottom:0;z-index:3';
+  const r=field.getBoundingClientRect(),h=host.getBoundingClientRect();
+  box.style.top=(r.top-h.top)+'px';box.style.height=(r.height||120)+'px';box.style.bottom='auto';
+  c.style.cssText='display:block;width:100%;height:100%;border:2px dashed var(--ink);border-radius:10px;box-sizing:border-box;background:rgba(255,255,255,.9);touch-action:none';
+  close.type='button';close.textContent='✕';close.setAttribute('aria-label','Close writing');
+  close.style.cssText='position:absolute;right:4px;top:4px;width:34px;height:34px;min-height:0;margin:0;padding:0;border:0;background:none;color:#102a43';
+  box.append(c,close);host.append(box);
+  box.onclick=e=>{e.preventDefault();e.stopPropagation()};
+  c.width=c.clientWidth||320;c.height=c.clientHeight||120;
+  const g=c.getContext&&c.getContext('2d');if(g){g.lineWidth=3;g.lineCap=g.lineJoin='round';g.strokeStyle='#102a43'}
+  let strokes=[],now=null,timer=0;const start=Date.now();
+  const point=e=>{const r=c.getBoundingClientRect();return[Math.round(e.clientX-r.left),Math.round(e.clientY-r.top),Date.now()-start]};
+  c.onpointerdown=e=>{e.preventDefault();clearTimeout(timer);c.setPointerCapture(e.pointerId);now=[point(e)];strokes.push(now);g.beginPath();g.moveTo(now[0][0],now[0][1])};
+  c.onpointermove=e=>{if(!now)return;const p=point(e);now.push(p);g.lineTo(p[0],p[1]);g.stroke()};
+  c.onpointerup=c.onpointercancel=()=>{if(!now)return;now=null;timer=setTimeout(()=>{penTarget=target;say('Reading...');Android.recognize(JSON.stringify(strokes))},1200)};
+  const wipe=()=>{clearTimeout(timer);strokes=[];now=null;g&&g.clearRect(0,0,c.width,c.height)};
+  close.onclick=e=>{e.preventDefault();e.stopPropagation();closePad()};
+  pad={after:host,box,wipe,restore:()=>{field.style.height=height;host.style.position=position}};
+}
+function closePad(){if(pad){pad.wipe();pad.box.remove();pad.restore();pad=null}}
+window.onInk=(text,error)=>{
+  if(!pad)return;
+  if(error||!text){pad.wipe();return say(error||'Could not read the writing')}
+  const el=penTarget;
+  if(el&&el.type==='number')text=text.replace(/[oO]/g,'0').replace(/[lI|]/g,'1').replace(/\s/g,'');
+  closePad();say('');micTarget=el;window.onSpeech(text);
+};
+// pen button beside every mic, inside the same box
+for(const mic of [...document.querySelectorAll('button[aria-label="Speak"],button[aria-label="Speak date"]')]){
+  const b=penButton(),wrap=mic.parentElement,input=wrap.querySelector('input,select,textarea');
+  const isDate=mic.getAttribute('aria-label')==='Speak date',right=isDate?112:(parseFloat(mic.style.right)||2)+38;
+  b.style.cssText=mic.style.cssText;b.style.right=right+'px';
+  wrap.append(b);mic.style.border=b.style.border='0';
+  const shown=isDate?input.nextElementSibling?.querySelector?.('input')||wrap.querySelector('input'):input;
+  shown.style.paddingRight=(right+42)+'px';
+  b.onclick=e=>{e.preventDefault();penMode=true;mic.onclick(e);penMode=false;const t=micTarget;micTarget=null;openPad(wrap,t)};
+}
+for(const id of ['vno','ref']){
+  const el=$(id),wrap=document.createElement('span'),b=penButton();
+  wrap.style.cssText='display:block;position:relative';el.before(wrap);wrap.append(el,b);el.style.paddingRight='44px';
+  b.style.cssText='position:absolute;right:2px;top:0;bottom:0;margin:auto 0;width:40px;height:36px;min-height:0;padding:0;background:none;border:0;color:var(--ink)';
+  b.onclick=e=>{e.preventDefault();openPad(wrap,el)};
+}
+{const b=penButton(),area=$('cmd'),wrap=document.createElement('span');b.innerHTML=PEN+' Write';
+  wrap.style.cssText='display:block';area.before(wrap);wrap.append(area);wrap.after(b);b.onclick=()=>openPad(wrap,null)}
