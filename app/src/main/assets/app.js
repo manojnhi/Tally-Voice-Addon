@@ -2,9 +2,9 @@ const $=id=>document.getElementById(id);
 const FIELDS=[['address','Company address',''],['gstin','Company GSTIN',''],['gstReg','GST registration name in Tally (e.g. Uttar Pradesh Registration)',''],['tally','Tally URL','http://192.168.1.10:9000'],['company','Company name (exact)',''],['state','Company state','Uttar Pradesh'],
 ['gemini','Gemini API key (or use Ollama below)',''],['model','Gemini model','gemini-3.5-flash-lite'],['ollama','Ollama URL (if no key)','http://192.168.1.10:11434'],['omodel','Ollama model','qwen2.5:7b'],
 ['lang','Voice language','hi-IN'],['parties','Parties: Name | State | alias | GSTIN',''],['items','Stock: Name | Unit | GST% | alias | HSN',''],
-['sales','Sales ledger','Sales Account'],['purchase','Purchase ledger','Purchase Account'],['salesRet','Sales Return ledger','Sales Return'],['purRet','Purchase Return ledger','Purchase Return'],
-['outCGST','Output CGST','Output CGST'],['outSGST','Output SGST','Output SGST'],['outIGST','Output IGST','Output IGST'],['inCGST','Input CGST','Input CGST'],['inSGST','Input SGST','Input SGST'],['inIGST','Input IGST','Input IGST'],['outUTGST','Output UTGST','Output UTGST'],['inUTGST','Input UTGST','Input UTGST'],
-['gstMode','GST ledger type','common'],['godown','Godown','Main Location'],['roundoff','Round off total? (yes / blank)',''],['roundLedger','Round off ledger','Round Off'],['freightLedger','Freight ledger','Freight'],['cash','Cash ledger','Cash'],['bank','Bank ledger','Bank Account'],['billwise','Party bill-wise enabled? (yes / blank)','yes']];
+['sales','Sales ledger',''],['purchase','Purchase ledger',''],['salesRet','Sales Return ledger',''],['purRet','Purchase Return ledger',''],
+['outCGST','Output CGST',''],['outSGST','Output SGST',''],['outIGST','Output IGST',''],['inCGST','Input CGST',''],['inSGST','Input SGST',''],['inIGST','Input IGST',''],['outUTGST','Output UTGST',''],['inUTGST','Input UTGST',''],
+['gstMode','GST ledger type','common'],['godown','Godown',''],['roundoff','Round off total? (yes / blank)',''],['roundLedger','Round off ledger',''],['freightLedger','Freight ledger',''],['cash','Cash ledger',''],['bank','Bank ledger',''],['billwise','Party bill-wise enabled? (yes / blank)','yes']];
 const load=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch(e){return f}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 let cfg=Object.fromEntries(FIELDS.map(f=>[f[0],f[2]]));Object.assign(cfg,load('cfg',{}));
@@ -143,7 +143,7 @@ window.goBack=()=>{
   if(step>1)return show(step-1);
   Android.exit();
 };
-const AUTO=['parties','items','billwise'],BASIC=['tally','company','state','address','gstin','gstReg','gstMode','gemini'],SHOWN=FIELDS.filter(f=>!AUTO.includes(f[0]));
+const AUTO=['parties','items','billwise'],BASIC=['tally','company'],SHOWN=FIELDS.filter(f=>!AUTO.includes(f[0]));
 const GST_MODES=[['common','Common'],['half','Rate-wise']];
 const fieldHtml=f=>f[0]==='gstMode'?`<label>${f[1]}<select id="s_gstMode">${GST_MODES.map(m=>`<option value="${m[0]}">${m[1]}</option>`).join('')}</select></label>`:`<label>${f[1]}<input id="s_${f[0]}" ${f[0]==='gemini'?'type="password"':''}></label>`;
 $('fields').innerHTML=BASIC.map(k=>fieldHtml(SHOWN.find(f=>f[0]===k))).join('')+'<details><summary>Advanced Settings</summary><p></p>'+SHOWN.filter(f=>!BASIC.includes(f[0])).map(fieldHtml).join('')+'</details>';
@@ -189,7 +189,7 @@ async function sync(quiet){
       const gst=all(e,'RATEDETAILS.LIST').filter(x=>/^(igst|integrated tax)$/i.test(val(x,'GSTRATEDUTYHEAD'))).map(x=>val(x,'GSTRATE')).filter(Boolean).pop();
       return[name,field(val(e,'BASEUNITS'))||'Nos',gst?parseFloat(gst):o?.gst||'',(o?.aliases||[]).join(', '),field(val(e,'HSNCODE'))||o?.hsn||''].join(' | ')});
     cfg.ledgers=(await query('Ledger','NAME,PARENT')).filter(e=>e.getAttribute('NAME')).map(e=>[e.getAttribute('NAME'),val(e,'PARENT')]);
-    pickDefaults();
+    await autoSetup();
     cfg.parties=partyText(parties);cfg.items=items.join('\n');store('cfg',cfg);
     const open=!$('set').hidden;reset();if(open)settings();
     say(`✅ ${parties.length} parties and ${items.length} items loaded`+(skipped?` (${skipped} names skipped because of "|")`:''));
@@ -463,7 +463,7 @@ function pick(input,done){
   const list=cfg.ledgers||[];if(!list.length)return;
   $('plist').innerHTML='';$('psearch').value='';$('picker').hidden=false;
   const draw=()=>{const q=$('psearch').value.toLowerCase();$('plist').innerHTML='';
-    for(const [name,group] of list.filter(l=>has(l[0],q)).slice(0,100)){
+    for(const [name,group] of list.filter(l=>has(l.join(' '),q))){
       const b=document.createElement('button');b.className='sec';b.textContent=name+' ('+group+')';
       b.onclick=()=>{input.value=name;$('picker').hidden=true;done&&done()};$('plist').append(b)}};
   $('psearch').oninput=draw;draw();
@@ -566,7 +566,7 @@ $('mkgst').onclick=()=>{
 // Advanced Settings: in rate-wise mode, extra ledger choice per rate (common ledger boxes stay visible)
 const gstBox=document.createElement('div');
 $('fields').querySelector('details').append(gstBox);
-function keep(key,v){cfg.gstMap={...cfg.gstMap,[key]:v.trim()};store('cfg',cfg)}
+function keepGst(key,v){cfg.gstMap={...cfg.gstMap,[key]:v.trim()};store('cfg',cfg)}
 function drawGstMap(){
   gstBox.innerHTML='';if($('s_gstMode').value!=='half')return;
   gstBox.innerHTML='<p><b>Rate-wise GST ledgers</b> (leave blank to match automatically)</p>';
@@ -575,9 +575,9 @@ function drawGstMap(){
     for(const [dir,title] of [['out','Output (Sales)'],['in','Input (Purchase)']])for(const h of ['CGST',localHead($('s_state').value),'IGST']){
       const key=`${dir}|${h}|${r}`,label=document.createElement('label'),input=document.createElement('input'),b=document.createElement('button');
       label.textContent=`${title} ${h} ${h==='IGST'?r:r/2}%`;input.value=(cfg.gstMap||{})[key]||'';
-      input.oninput=()=>keep(key,input.value);
+      input.oninput=()=>keepGst(key,input.value);
       b.type='button';b.className='sec';b.textContent='Choose from Tally';
-      b.onclick=()=>{if(!(cfg.ledgers||[]).length)return say('Connect to Tally first to load ledgers');pick(input,()=>keep(key,input.value))};
+      b.onclick=()=>{if(!(cfg.ledgers||[]).length)return say('Connect to Tally first to load ledgers');pick(input,()=>keepGst(key,input.value))};
       label.append(input);d.append(label,b);
     }
     gstBox.append(d);
@@ -743,3 +743,269 @@ for(const id of ['vno','ref']){
 }
 {const b=penButton(),area=$('cmd'),wrap=document.createElement('span');b.innerHTML=PEN+' Write';
   wrap.style.cssText='display:block';area.before(wrap);wrap.append(area);wrap.after(b);b.onclick=()=>openPad(wrap,null)}
+
+// All groups and ledgers exactly as in the connected Tally company (view only, no delete)
+function drawLedgers(){
+  const q=$('lsearch').value,box=$('llist'),by={},parent={};box.innerHTML='';
+  for(const [name,p] of cfg.groups||[]){parent[name]=p;by[name]=[]}
+  for(const [name,g] of cfg.ledgers||[])(by[g]=by[g]||[]).push(name);
+  const add=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;box.append(e)};
+  for(const g of Object.keys(by).sort((a,b)=>a.localeCompare(b))){
+    const names=has(g+' '+(parent[g]||''),q)?by[g]:by[g].filter(n=>has(n,q));
+    if(q&&!names.length&&!has(g,q))continue;
+    add('h3',g+(parent[g]&&!/primary/i.test(parent[g])?' (under '+parent[g]+')':'')+' - '+by[g].length);
+    for(const n of names.sort((a,b)=>a.localeCompare(b)))add('div',n);
+  }
+}
+async function loadLedgers(){
+  $('linfo').textContent='Loading from Tally...';
+  try{
+    const read=async type=>(await query(type,'NAME,PARENT')).filter(e=>e.getAttribute('NAME')).map(e=>[e.getAttribute('NAME'),val(e,'PARENT')]);
+    const company=cfg.company,groups=await read('Group'),ledgers=await read('Ledger');
+    if(!groups.length)throw new Error('No group found. Check the company name in Settings.');
+    Object.assign(cfg,{groups,ledgers,ledgersOf:company});store('cfg',cfg);
+    $('linfo').textContent=`${ledgers.length} ledgers in ${groups.length} groups`;
+  }catch(e){$('linfo').textContent='Could not refresh, showing the last saved list. '+e.message}
+  if(cfg.ledgersOf&&cfg.ledgersOf!==cfg.company){cfg.groups=[];cfg.ledgers=[]}
+  $('tgroups').replaceChildren(...(cfg.groups||[]).map(g=>new Option(g[0],g[0])));
+  drawLedgers();
+}
+$('ledopen').onclick=()=>{drawer(false);if(busy)return;$('lview').hidden=false;$('lsearch').value='';drawLedgers();loadLedgers()};
+$('lrefresh').onclick=loadLedgers;$('lsearch').oninput=drawLedgers;$('lclose').onclick=()=>$('lview').hidden=true;
+const backBefore=window.goBack;window.goBack=()=>{if(!$('lview').hidden)$('lview').hidden=true;else backBefore()};
+$('tgroups').replaceChildren(...(cfg.groups||[]).map(g=>new Option(g[0],g[0])));
+
+// Fill company details, ledgers and godown from the connected Tally. Nothing is guessed: unclear ones stay blank.
+function setCfg(k,v){cfg[k]=v;const e=$('s_'+k);if(e)e.value=v}
+async function autoSetup(){
+  const names=e=>e.getAttribute('NAME'),list=async(t,f)=>(await query(t,f)).filter(names);
+  const groups=(await list('Group','NAME,PARENT')).map(e=>[names(e),val(e,'PARENT')]);
+  const leds=(await list('Ledger','NAME,PARENT,GSTDUTYHEAD')).map(e=>({n:names(e),g:val(e,'PARENT'),h:val(e,'GSTDUTYHEAD')}));
+  cfg.groups=groups;cfg.ledgers=leds.map(l=>[l.n,l.g]);cfg.ledgersOf=cfg.company;
+  const parent=Object.fromEntries(groups),under=(g,top)=>{for(let i=0;g&&i<20;i++,g=parent[g])if(g===top)return true;return false};
+  const inGroup=(...tops)=>leds.filter(l=>tops.some(t=>under(l.g,t))).map(l=>l.n);
+  const fill=(k,all,prefer)=>{
+    if(all.includes(cfg[k]))return;
+    const hit=prefer?all.filter(prefer):[];
+    setCfg(k,hit.length===1?hit[0]:all.length===1?all[0]:'');
+  };
+  const sales=inGroup('Sales Accounts'),buy=inGroup('Purchase Accounts'),ret=n=>/return/i.test(n);
+  fill('sales',sales.filter(n=>!ret(n)));fill('purchase',buy.filter(n=>!ret(n)));
+  fill('salesRet',sales.filter(ret));fill('purRet',buy.filter(ret));
+  fill('cash',inGroup('Cash-in-Hand'),n=>/^cash$/i.test(n));
+  fill('bank',inGroup('Bank Accounts','Bank OD A/c'));
+  const every=leds.map(l=>l.n);
+  fill('freightLedger',every.filter(n=>/freight|cartage/i.test(n)));
+  fill('roundLedger',every.filter(n=>/round/i.test(n)));
+  const tax=leds.filter(l=>under(l.g,'Duties & Taxes'));
+  setCfg('gstMode',tax.some(l=>/(cgst|sgst|igst|utgst).*%|%.*(cgst|sgst|igst|utgst)/i.test(l.n))?'half':'common');
+  const heads={CGST:/cgst|central tax/i,SGST:/sgst|state tax/i,UTGST:/utgst|ut tax/i,IGST:/igst|integrated tax/i};
+  for(const [dir,own,other] of [['out',/output|\bout\b|sales?/i,/input|purchase/i],['in',/input|purchase/i,/output|sales?/i]])
+    for(const [h,re] of Object.entries(heads))
+      fill(dir+h,tax.filter(l=>(re.test(l.n)||re.test(l.h))&&!other.test(l.n)).map(l=>l.n),n=>own.test(n));
+  const godowns=(await list('Godown','NAME')).map(names);
+  fill('godown',godowns,n=>n==='Main Location');
+  try{
+    const co=(await list('Company','NAME,STATENAME,GSTREGISTRATIONNUMBER')).find(e=>names(e)===cfg.company);
+    if(co){const st=val(co,'STATENAME'),no=val(co,'GSTREGISTRATIONNUMBER');if(st)setCfg('state',st);if(no)setCfg('gstin',no)}
+  }catch(e){}
+  store('cfg',cfg);
+}
+// If Tally has several (or no) matching ledgers, ask once when the voucher needs it, then remember
+function missing(keys){
+  const k=keys.find(k=>!cfg[k]);if(!k)return false;
+  if(!(cfg.ledgers||[]).length){say('Connect to Tally first to load ledgers');return true}
+  const input=document.createElement('input'),label=FIELDS.find(f=>f[0]===k)[1];
+  pick(input,()=>{setCfg(k,input.value);store('cfg',cfg);say(label+' saved. Press the button again.')});
+  $('psearch').value=LEDGER_KEYS[k]||'';$('psearch').oninput();say('Choose: '+label);
+  return true;
+}
+function voucherKeys(){
+  const d=draft(),p=parseParties(cfg.parties)[num(d.party)],out=['Sales','Sales Order','Credit Note'].includes(d.type);
+  const keys=[{'Sales':'sales','Sales Order':'sales','Purchase':'purchase','Purchase Order':'purchase','Credit Note':'salesRet','Debit Note':'purRet'}[d.type]];
+  if(cfg.gstMode!=='half'&&p&&(d.items||[]).some(i=>num(i.gst)>0))
+    for(const h of norm(p.state)!==norm(cfg.state)?['IGST']:['CGST',localHead(cfg.state)])keys.push((out?'out':'in')+h);
+  if(num(d.freight)>0)keys.push('freightLedger');
+  return keys.filter(Boolean);
+}
+$('gen').onclick=()=>{if(!missing(voucherKeys()))generate()};
+for(const id of ['mpost','msave']){const old=$(id).onclick;$(id).onclick=e=>{if(!missing([$('mmode').value==='Bank'?'bank':'cash']))return old(e)}}
+// With only one company open in Tally, select it automatically
+const connect=$('sync').onclick;
+$('sync').onclick=async()=>{
+  if(!$('s_company').value.trim()){
+    saveSettings();
+    try{const found=(await query('Company','NAME')).map(e=>e.getAttribute('NAME')).filter(Boolean);
+      if(found.length!==1)return say('Tap “Choose company from Tally” and select one');
+      $('s_company').value=found[0];
+    }catch(e){return say(e.message)}
+  }
+  connect();
+};
+
+// Quick working: one-screen bill, last rate, short settings, auto sync, home shortcuts, offline save
+const adv=$('fields').querySelector('details');
+for(const id of ['mkgst','backup','showlog','log']){const e=$(id);adv.append(id==='backup'?e.parentNode:e)}
+const button=(text,fn,cls)=>{const b=document.createElement('button');b.textContent=text;if(cls)b.className=cls;b.onclick=fn;return b};
+$('n2').hidden=true;
+const postNow=button('Post now',async()=>{
+  if(busy)return;
+  if($('item').value!==''){add();if($('item').value!=='')return}
+  const a=parseParties(cfg.parties),p=a[num($('party').value)],st=field($('pstate').value);
+  if(p&&!p.state&&st){p.state=st;cfg.parties=partyText(a);store('cfg',cfg)}
+  $('gen').onclick();if(step!==4)return;
+  busy=true;say('Checking Tally...');
+  const r=await http(cfg.tally,{'Content-Type':'text/xml'},'<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>TVPing</ID></HEADER><BODY><DESC><TDL><TDLMESSAGE><COLLECTION NAME="TVPing"><TYPE>Company</TYPE></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>');
+  busy=false;say('');
+  if(r.status!==200){keep();say('Tally is not reachable. Bill saved, post it later from Home.')}else send();
+},'ok');
+$('gen').textContent='Preview';$('gen').className='sec';$('gen').before(postNow);
+const showOne=show;
+show=n=>{showOne(n);$('steps').hidden=true;if(n===2||n===3)$('s2').hidden=$('s3').hidden=false;if(n===1)drawHome()};
+document.querySelectorAll('#s2 .back').forEach(b=>b.parentNode.hidden=true);
+$('s3').querySelector('.back').onclick=()=>reset();
+const back41=window.goBack;window.goBack=()=>{if(step===3&&$('picker').hidden&&$('lview').hidden&&$('modal').hidden&&!$('s3').hidden&&!busy)return reset();back41()};
+
+const home=document.createElement('div');$('s1').prepend(home);
+function billAgain(r,withItems){
+  reset();choose(r.d.type);
+  const i=parseParties(cfg.parties).findIndex(p=>p.name===r.c.party.name);
+  if(i<0)return say('Party not found in Tally: '+r.c.party.name);
+  $('party').value=String(i);$('party').dispatchEvent(new Event('change'));$('fparty').value=r.c.party.name;
+  if(withItems){
+    const stock=parseItems(cfg.items);
+    S.items=r.c.items.map(it=>{const k=stock.findIndex(s=>s.name===it.name);return{heard:it.name,item:k<0?'':String(k),qty:it.qty,rate:it.rate,gst:it.gst,disc:it.disc||''}});
+  }
+  list();
+}
+function drawHome(){
+  home.innerHTML='';
+  let all=[];try{all=rows().filter(r=>r.company===cfg.company)}catch(e){}
+  const pending=all.filter(r=>r.status==='pending'),bills=all.filter(r=>TYPES.includes(r.d.type));
+  if(pending.length)home.append(button(`Post ${pending.length} pending voucher(s)`,async()=>{await postMany([...pending].reverse())},'ok'));
+  if(!bills.length)return;
+  home.append(button(`Repeat last bill: ${bills[0].c.party.name}`,()=>billAgain(bills[0],true),'sec'));
+  const count={};for(const r of bills){const k=r.d.type+'|'+r.c.party.name;(count[k]=count[k]||{n:0,r}).n++}
+  for(const {r} of Object.values(count).sort((a,b)=>b.n-a.n).slice(0,4))home.append(button(`${r.d.type}: ${r.c.party.name}`,()=>billAgain(r,false),'sec'));
+}
+
+const note=document.createElement('small');$('rate').closest('label').append(note);
+let rateAsk=0;
+async function lastRate(){
+  const n=++rateAsk,rate=$('rate'),p=parseParties(cfg.parties)[num($('party').value)],m=parseItems(cfg.items)[num($('item').value)];
+  if(rate.dataset.auto&&rate.value===rate.dataset.auto)rate.value='';
+  note.textContent='';
+  if(!p||!m||rate.value||!S.type)return;
+  const type=S.type;let found='';
+  if(!p.name.includes('"'))try{
+    const d=today(),y=Number(d.slice(0,4))-(d.slice(5,7)<'04'?2:1); // from the previous financial year
+    const v=await query('Voucher','DATE,ALLINVENTORYENTRIES.*','',y+'0401',d.replace(/-/g,''),`$PartyLedgerName = "${p.name}" AND $VoucherTypeName = "${type}"`);
+    for(const e of v.sort((a,b)=>val(b,'DATE').localeCompare(val(a,'DATE')))){
+      const line=all(e,'ALLINVENTORYENTRIES.LIST').find(x=>val(x,'STOCKITEMNAME')===m.name);
+      if(line){found=parseFloat(val(line,'RATE'))||'';break}
+    }
+  }catch(e){}
+  if(!found)try{for(const r of rows()){const it=r.company===cfg.company&&r.d.type===type&&r.c.party.name===p.name&&r.c.items.find(i=>i.name===m.name);if(it){found=it.rate;break}}}catch(e){}
+  if(n!==rateAsk||!found||rate.value)return;
+  rate.value=rate.dataset.auto=String(found);note.textContent='Last rate';
+}
+for(const id of ['item','party'])$(id).addEventListener('change',lastRate);
+
+let synced=Date.now();
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden&&cfg.company&&!$('s1').hidden&&Date.now()-synced>60000){synced=Date.now();sync(true)}
+});
+drawHome();
+
+// Tally-style entry: Enter moves to the next field, and after qty/rate the cursor is ready for the next item
+$('s3').querySelector('h2').after($('list'));
+const onEnter=(el,fn)=>{el.enterKeyHint='next';el.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();fn()}})};
+const go=el=>{el.focus();el.select?.()};
+function addNext(){
+  const n=S.items.length;add();
+  if(S.items.length>n)return go($('fitem'));
+  go($(num($('qty').value)>0?(num($('rate').value)>0?'gst':'rate'):'qty'));
+}
+onEnter($('fitem'),()=>{
+  if($('item').value===''&&!$('fitem').value.trim())return postNow.focus(); // items finished
+  if($('item').value===''){const first=$('item').closest('label').nextElementSibling.querySelector('button');if(!first)return say('No item found');return first.click()}
+  go($('qty'));
+});
+$('item').addEventListener('change',()=>{if($('item').value!=='')go($('qty'))});
+onEnter($('qty'),()=>num($('rate').value)>0?addNext():go($('rate')));
+for(const id of ['rate','gst','disc'])onEnter($(id),addNext);
+$('add').onclick=addNext;
+for(const [ids,last] of [[['mamt','mref','mnote'],'mpost'],[['jdr','jcr','jamt','jnote'],'jsave']])
+  ids.forEach((id,i)=>onEnter($(id),()=>ids[i+1]?go($(ids[i+1])):$(last).focus()));
+
+// Item grid like Tally: one item per row, a blank row is always ready, no "Add item" button
+const grid=document.createElement('div'),sugg=document.createElement('div'),entry=$('s3').firstElementChild;
+const scanBtn=$('scan'),gridCard=$('s3').children[1];
+entry.hidden=true;gridCard.prepend(grid);grid.after(scanBtn);
+const used=it=>it.item!==''||it.heard||String(it.qty??'')!=='';
+const showTotal=()=>{const items=S.items.filter(used),c=items.length?compute({...draft(),items},cfg):null;$('total').textContent=c?T('Total')+': ₹'+c.total.toFixed(2):''};
+function addRow(it={item:''}){
+  const stock=parseItems(cfg.items),name=()=>stock[num(it.item)]?.name||it.heard||'';
+  const row=document.createElement('div');row.style.cssText='border-bottom:1px solid var(--line);padding:6px 0';
+  row.innerHTML='<div style="display:flex;gap:6px"><input data-f="name" placeholder="Item" autocomplete="off" style="flex:1;margin:0"><button type="button" class="sec" style="width:44px;margin:0;padding:0">✕</button></div><div style="display:grid;grid-template-columns:1fr 1.3fr 1fr 1fr;gap:6px">'+[['qty','Qty'],['rate','Rate'],['gst','GST %'],['disc','Disc %']].map(([f,t])=>`<input data-f="${f}" type="number" step="any" inputmode="decimal" placeholder="${t}" aria-label="${t}" style="margin:4px 0 0;padding:10px 6px">`).join('')+'</div><small></small>';
+  const box=k=>row.querySelector(`[data-f=${k}]`),sum=row.querySelector('small'),item=box('name');
+  const amount=()=>{const x=num(it.qty)*num(it.rate)*(1-(num(it.disc)||0)/100);sum.textContent=x>0?'Amount ₹'+x.toFixed(2):'';showTotal()};
+  const touch=()=>{if(!S.items.includes(it))S.items.push(it);if(row===grid.lastChild)addRow()};
+  item.value=name();for(const f of ['qty','rate','gst','disc'])box(f).value=it[f]??'';
+  const choosePick=async k=>{
+    it.item=String(k);delete it.heard;item.value=stock[k].name;it.gst=box('gst').value=stock[k].gst;sugg.remove();touch();
+    if(code){cfg.barcodes={...cfg.barcodes,[code]:stock[k].name};code='';store('cfg',cfg)}
+    go(box('qty'));
+    it.rate=box('rate').value='';amount();
+    const p=parseParties(cfg.parties)[num($('party').value)],found=p?await findRate(p,stock[k],S.type):'';
+    if(found&&!box('rate').value&&it.item===String(k)){it.rate=box('rate').value=String(found);amount()}
+  };
+  const draw=()=>{
+    sugg.innerHTML='';item.parentNode.after(sugg);
+    const opts=stock.map((s,i)=>({text:s.name,value:i}));
+    for(const o of wordSearch(item.value,opts).slice(0,8)){const b=button(o.text,()=>choosePick(o.value),'sec');b.type='button';b.onpointerdown=e=>e.preventDefault();sugg.append(b)}
+  };
+  item.oninput=()=>{it.item='';delete it.heard;draw()};
+  item.onfocus=draw;item.onblur=()=>setTimeout(()=>{if(document.activeElement!==item&&sugg.previousSibling===item.parentNode)sugg.remove()},200);
+  onEnter(item,()=>{
+    if(it.item!=='')return go(box('qty'));
+    if(!item.value.trim())return postNow.focus();
+    const first=sugg.querySelector('button');first?first.click():say('No item found');
+  });
+  const next=()=>{const r=row.nextSibling;if(r)go(r.querySelector('input'))};
+  for(const f of ['qty','rate','gst','disc']){
+    box(f).oninput=()=>{it[f]=box(f).value;touch();amount()};
+    onEnter(box(f),()=>{
+      if(!(num(it.qty)>0))return go(box('qty'));
+      if(!(num(it.rate)>0))return go(box('rate'));
+      if(String(it.gst??'')==='')return go(box('gst'));
+      next();
+    });
+  }
+  row.querySelector('button').onclick=()=>{const i=S.items.indexOf(it);if(i>=0)S.items.splice(i,1);if(row===grid.lastChild)return list();row.remove();showTotal()};
+  if(it.item===undefined)it.item='';
+  grid.append(row);amount();
+}
+async function findRate(p,m,type){
+  let found='';
+  if(!p.name.includes('"'))try{
+    const d=today(),y=Number(d.slice(0,4))-(d.slice(5,7)<'04'?2:1);
+    const v=await query('Voucher','DATE,ALLINVENTORYENTRIES.*','',y+'0401',d.replace(/-/g,''),`$PartyLedgerName = "${p.name}" AND $VoucherTypeName = "${type}"`);
+    for(const e of v.sort((a,b)=>val(b,'DATE').localeCompare(val(a,'DATE')))){
+      const line=all(e,'ALLINVENTORYENTRIES.LIST').find(x=>val(x,'STOCKITEMNAME')===m.name);
+      if(line){found=parseFloat(val(line,'RATE'))||'';break}
+    }
+  }catch(e){}
+  if(!found)try{for(const r of rows()){const x=r.company===cfg.company&&r.d.type===type&&r.c.party.name===p.name&&r.c.items.find(i=>i.name===m.name);if(x){found=x.rate;break}}}catch(e){}
+  return found;
+}
+list=function(){grid.innerHTML='';S.items.forEach(addRow);addRow();showTotal()};
+const prune=()=>{const n=S.items.length;S.items=S.items.filter(used);return n};
+const preview=$('gen').onclick;$('gen').onclick=()=>{prune();preview();if(step!==4)list()};
+for(const id of ['freight','fgst'])$(id).addEventListener('input',showTotal);
+const scanned=window.onScan;window.onScan=c=>{
+  $('item').value='';scanned(c);if($('item').value==='')return;
+  const k=$('item').value,blank=grid.lastChild.querySelector('input');$('item').value='';
+  blank.value=parseItems(cfg.items)[num(k)].name;blank.oninput();blank.value=parseItems(cfg.items)[num(k)].name;
+  const first=sugg.querySelector('button');if(first)first.click();
+};
