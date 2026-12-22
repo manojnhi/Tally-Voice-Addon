@@ -246,7 +246,7 @@ async function postMany(list){
 function history_(){
   say('');$('money').hidden=$('jv').hidden=$('tools').hidden=true;$('set').hidden=true;$('steps').hidden=true;for(let i=1;i<=5;i++)$('s'+i).hidden=true;$('hist').hidden=false;tab('navhist');
   const all=rows(),pending=all.filter(r=>r.status==='pending'),q=$('hq').value.toLowerCase(),f=$('hf').value,picked=new Set();
-  const shown=all.filter(r=>(!f||r.status===f)&&[r.c.party.name,r.d.type,r.d.date.split('-').reverse().join('-'),r.no].join(' ').toLowerCase().includes(q));
+  const shown=all.filter(r=>(!f||r.status===f)&&[r.c.party.name,r.d.type,r.d.date.split('-').reverse().join('-'),r.no].join(' ').toLowerCase().split('\n').some(t=>has(t,q)));
   $('postsel').disabled=true;$('postsel').onclick=()=>postMany(pending.filter(r=>picked.has(r.id)).reverse());
   $('postall').disabled=!pending.length;$('postall').onclick=()=>postMany([...pending].reverse());
   $('hlist').innerHTML=all.length?'':'<p>Abhi koi voucher nahi.</p>';
@@ -464,7 +464,7 @@ function pick(input){
   const list=cfg.ledgers||[];if(!list.length)return;
   $('plist').innerHTML='';$('psearch').value='';$('picker').hidden=false;
   const draw=()=>{const q=$('psearch').value.toLowerCase();$('plist').innerHTML='';
-    for(const [name,group] of list.filter(l=>l[0].toLowerCase().includes(q)).slice(0,100)){
+    for(const [name,group] of list.filter(l=>has(l[0],q)).slice(0,100)){
       const b=document.createElement('button');b.className='sec';b.textContent=name+' ('+group+')';
       b.onclick=()=>{input.value=name;$('picker').hidden=true};$('plist').append(b)}};
   $('psearch').oninput=draw;draw();
@@ -497,7 +497,7 @@ function spokenNumber(s){
   if(!m)return'';return String(r2(m[1]*({hundred:100,sau:100,thousand:1000,hazaar:1000,hazar:1000,lakh:1e5,lac:1e5}[m[2]]||1)));
 }
 const bestName=(said,names)=>{const i=match(said,names.map(name=>({name})));if(i>=0)return names[i];
-  const hit=names.filter(n=>norm(n).includes(norm(said)));return hit.length===1?hit[0]:''};
+  const hit=names.filter(n=>has(n,said));return hit.length===1?hit[0]:''};
 function fill(el,said){
   let v=said.trim();
   if(el.tagName==='SELECT'){const o=[...el.options].filter(o=>o.value!==''),name=bestName(v,o.map(x=>x.text));v=name?o.find(x=>x.text===name).value:''}
@@ -509,11 +509,31 @@ function fill(el,said){
 }
 window.onSpeech=t=>{const el=micTarget;micTarget=null;if(el)fill(el,t);else $('cmd').value=t};
 $('mic').onclick=()=>{micTarget=null;Android.listen(cfg.lang)};
-for(const id of ['party','pstate','date','vno','ref','refDate','item','qty','rate','gst','disc','freight','fgst',
-  'mtype','mparty','mdate','mamt','mmode','mref','mnote','jtype','jdr','jcr','jdate','jamt','jnote']){
-  const el=$(id),b=document.createElement('button');b.type='button';b.className='sec';b.textContent='🎤';
-  b.setAttribute('aria-label','Speak');b.style.cssText='min-height:38px;padding:6px;margin:-6px 0 10px';
-  // English recognition returns Roman letters, which match Tally names
-  b.onclick=e=>{e.preventDefault();micTarget=el;Android.listen(id==='mnote'||id==='jnote'?cfg.lang:'en-IN')};
-  const label=el.closest('label');if(label)label.append(b);else el.after(b);
+function has(text,q){const t=norm(text);return norm(q).split(' ').every(w=>t.includes(w))}
+function narrow(box,sel){
+  const el=$(sel);if(!el._all||!el._all.includes(el.options[0]))el._all=[...el.options];
+  const q=$(box).value,list=el._all.filter(o=>!o.value||has(o.text,q)),old=el.value;
+  el.replaceChildren(...list);el.value=list.some(o=>o.value===old)?old:'';
+  if(q&&list.length===2){el.value=list[1].value}
+  if(el.value!==old)el.onchange?.();
 }
+const search=$('fparty').cloneNode();search.id='fmparty';search.placeholder='Search party';$('mparty').closest('label').before(search);
+const SEARCH={party:'fparty',item:'fitem',mparty:'fmparty'};
+for(const [sel,box] of Object.entries(SEARCH))$(box).oninput=()=>narrow(box,sel);
+function addMic(id){
+  const el=$(id),wrap=document.createElement('span'),b=document.createElement('button');
+  wrap.style.cssText='display:block;position:relative';el.before(wrap);wrap.append(el,b);
+  b.type='button';b.textContent='🎤';b.setAttribute('aria-label','Speak');
+  const right=el.tagName==='SELECT'?28:el.type==='date'?40:2;
+  b.style.cssText=`position:absolute;right:${right}px;top:5px;bottom:12px;width:40px;min-height:0;margin:0;padding:0;background:none;color:var(--ink)`;
+  el.style.paddingRight=(right+42)+'px';
+  b.onclick=e=>{e.preventDefault();micTarget=el;Android.listen(id==='mnote'||id==='jnote'?cfg.lang:'en-IN')};
+}
+['fparty','fitem','fmparty','hq','psearch','party','pstate','date','vno','ref','refDate','item','qty','rate','gst','disc','freight','fgst',
+  'mtype','mparty','mdate','mamt','mmode','mref','mnote','jtype','jdr','jcr','jdate','jamt','jnote'].forEach(addMic);
+const directFill=fill;
+fill=function(el,said){
+  const box=SEARCH[el.id];if(!box)return directFill(el,said);
+  $(box).value=said.trim();narrow(box,el.id);
+  const n=el.options.length-1;say(n===1?'':n?n+' matches. Choose from the list.':'No match for "'+said+'"');
+};
