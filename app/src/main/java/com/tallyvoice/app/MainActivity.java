@@ -14,10 +14,15 @@ import java.util.Iterator;
 
 public class MainActivity extends Activity {
     private WebView web;
+    private android.database.sqlite.SQLiteDatabase db;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().setStatusBarColor(android.graphics.Color.parseColor("#102A43"));
+        db = openOrCreateDatabase("vouchers.db", MODE_PRIVATE, null);
+        db.execSQL("CREATE TABLE IF NOT EXISTS vouchers(id INTEGER PRIMARY KEY AUTOINCREMENT, status TEXT NOT NULL, data TEXT NOT NULL)");
+        WebView.enableSlowWholeDocumentDraw();
         web = new WebView(this);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
@@ -25,13 +30,148 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "Android");
         web.loadUrl("file:///android_asset/index.html");
         setContentView(web);
+        android.app.KeyguardManager k = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (k.isDeviceSecure()) {
+            web.setVisibility(android.view.View.INVISIBLE);
+            startActivityForResult(k.createConfirmDeviceCredentialIntent("Tally Voice", "Unlock to continue"), 4);
+        }
     }
 
     private void js(final String code) {
         runOnUiThread(() -> web.evaluateJavascript(code, null));
     }
 
+    private String backupText = "";
+    private WebView pdfView;
+
+    private void writePdf(WebView v, String name, float d) {
+        android.graphics.pdf.PdfDocument doc = new android.graphics.pdf.PdfDocument();
+        try (OutputStream o = new FileOutputStream(new File(getCacheDir(), "invoice.pdf"))) {
+            int h = (int) Math.ceil(v.getContentHeight() * d);
+            v.layout(0, 0, v.getWidth(), h);
+            float scale = 595f / v.getWidth();
+            int pageH = (int) (842 / scale);
+            for (int top = 0, n = 1; top < h; top += pageH, n++) {
+                android.graphics.pdf.PdfDocument.Page page = doc.startPage(new android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, n).create());
+                page.getCanvas().scale(scale, scale);
+                page.getCanvas().translate(0, -top);
+                v.draw(page.getCanvas());
+                doc.finishPage(page);
+            }
+            doc.writeTo(o);
+            android.net.Uri uri = android.net.Uri.parse("content://com.tallyvoice.app.pdf/" + android.net.Uri.encode(name + ".pdf"));
+            Intent i = new Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            i.setClipData(android.content.ClipData.newRawUri(name, uri));
+            startActivity(Intent.createChooser(i, "Share invoice"));
+        } catch (Exception e) {
+            js("say('Could not create the PDF')");
+        } finally {
+            doc.close();
+        }
+    }
+
     class Bridge {
+        @JavascriptInterface
+        public void sharePdf(final String name, final String html) {
+            runOnUiThread(() -> {
+                final float d = getResources().getDisplayMetrics().density;
+                pdfView = new WebView(MainActivity.this);
+                pdfView.setWebViewClient(new WebViewClient() {
+                    @Override public void onPageFinished(WebView v, String url) {
+                        v.postDelayed(() -> writePdf(v, name, d), 500);
+                    }
+                });
+                pdfView.layout(0, 0, (int) (400 * d), (int) (566 * d));
+                pdfView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+            });
+        }
+
+        @JavascriptInterface
+        public void shareText(final String text) {
+            runOnUiThread(() -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Send reminder")));
+        }
+
+        @JavascriptInterface
+        public void pickPhoto() {
+            runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 5));
+        }
+
+        @JavascriptInterface
+        public void autoBackup(String name, String text) {
+            try {
+                if (android.os.Build.VERSION.SDK_INT < 29) {
+                    try (OutputStream o = new FileOutputStream(new File(getExternalFilesDir(null), name))) {
+                        o.write(text.getBytes(StandardCharsets.UTF_8));
+                    }
+                    return;
+                }
+                android.net.Uri base = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                getContentResolver().delete(base, "_display_name=?", new String[]{name});
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put("_display_name", name);
+                v.put("mime_type", "application/json");
+                try (OutputStream o = getContentResolver().openOutputStream(getContentResolver().insert(base, v))) {
+                    o.write(text.getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (Exception e) {
+                js("say('Auto backup failed')");
+            }
+        }
+
+        @JavascriptInterface
+        public void scan() {
+            runOnUiThread(() -> com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(MainActivity.this).startScan()
+                .addOnSuccessListener(b -> js("onScan(" + JSONObject.quote(String.valueOf(b.getRawValue())) + ")"))
+                .addOnFailureListener(e -> js("say('Scanner is not available. Check internet and Google Play services.')")));
+        }
+
+        @JavascriptInterface
+        public void saveFile(String name, String text) {
+            backupText = text;
+            runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, name), 2));
+        }
+
+        @JavascriptInterface
+        public void openFile() {
+            runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 3));
+        }
+
+        @JavascriptInterface
+        public void print(final String name) {
+            runOnUiThread(() -> ((android.print.PrintManager) getSystemService(PRINT_SERVICE))
+                .print(name, web.createPrintDocumentAdapter(name), null));
+        }
+
+        @JavascriptInterface
+        public String dbSave(String id, String status, String data) {
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put("status", status);
+            v.put("data", data);
+            if (!"0".equals(id) && db.update("vouchers", v, "id=?", new String[]{id}) > 0) return id;
+            return String.valueOf(db.insertOrThrow("vouchers", null, v));
+        }
+
+        @JavascriptInterface
+        public String dbAll() throws org.json.JSONException {
+            org.json.JSONArray out = new org.json.JSONArray();
+            try (android.database.Cursor c = db.rawQuery("SELECT id, status, data FROM vouchers ORDER BY id DESC", null)) {
+                while (c.moveToNext())
+                    out.put(new JSONObject().put("id", c.getString(0)).put("status", c.getString(1)).put("data", c.getString(2)));
+            }
+            return out.toString();
+        }
+
+        @JavascriptInterface
+        public void dbDelete(String id) { db.delete("vouchers", "id=?", new String[]{id}); }
+
+        @JavascriptInterface
+        public void exit() { finish(); }
+
         @JavascriptInterface
         public void listen(String lang) {
             runOnUiThread(() -> {
@@ -87,7 +227,38 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onBackPressed() { js("goBack()"); }
+
+    @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        if (request == 2 && result == RESULT_OK && data != null) {
+            try (OutputStream o = getContentResolver().openOutputStream(data.getData())) {
+                o.write(backupText.getBytes(StandardCharsets.UTF_8));
+                js("onSaved(true)");
+            } catch (Exception e) { js("onSaved(false)"); }
+        }
+        if (request == 3 && result == RESULT_OK && data != null) {
+            try (InputStream in = getContentResolver().openInputStream(data.getData())) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                js("onRestore(" + JSONObject.quote(out.toString("UTF-8")) + ")");
+            } catch (Exception e) { js("onRestore('')"); }
+        }
+        if (request == 4) {
+            if (result == RESULT_OK) web.setVisibility(android.view.View.VISIBLE);
+            else finish();
+        }
+        if (request == 5 && result == RESULT_OK && data != null) {
+            try (InputStream in = getContentResolver().openInputStream(data.getData())) {
+                android.graphics.BitmapFactory.Options opt = new android.graphics.BitmapFactory.Options();
+                opt.inSampleSize = 2;
+                android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeStream(in, null, opt);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out);
+                js("onPhoto('" + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP) + "')");
+            } catch (Exception e) { js("onPhoto('')"); }
+        }
         if (request == 1 && result == RESULT_OK && data != null) {
             ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
             if (r != null && !r.isEmpty()) js("onSpeech(" + JSONObject.quote(r.get(0)) + ")");

@@ -1,4 +1,4 @@
-const TYPES=['Sales','Purchase','Credit Note','Debit Note'];
+const TYPES=['Sales','Purchase','Credit Note','Debit Note','Sales Order','Purchase Order'];
 const norm=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu,' ').trim().split(/\s+/).join(' ');
 function ratio(a,b){ // indel similarity 0-100
   if(!a||!b)return 0;let p=new Array(b.length+1).fill(0);
@@ -13,8 +13,8 @@ function match(spoken,masters){ // index of a sure match, else -1
   return (a.s===100&&b.s<100)||(a.s>=92&&a.s-b.s>=5&&nums(q)===nums(a.n))?a.i:-1;
 }
 // "Name | state" or "Name | unit | gst", optional last field: alias1, alias2
-function parseParties(t){return t.split('\n').map(l=>l.split('|').map(x=>x.trim())).filter(a=>a[0]).map(a=>({name:a[0],state:a[1]||'',aliases:a[2]?a[2].split(',').map(x=>x.trim()).filter(Boolean):[]}));}
-function parseItems(t){return t.split('\n').map(l=>l.split('|').map(x=>x.trim())).filter(a=>a[0]).map(a=>({name:a[0],unit:a[1]||'Nos',gst:a[2]||'',aliases:a[3]?a[3].split(',').map(x=>x.trim()).filter(Boolean):[]}));}
+function parseParties(t){return t.split('\n').map(l=>l.split('|').map(x=>x.trim())).filter(a=>a[0]).map(a=>({name:a[0],state:a[1]||'',aliases:a[2]?a[2].split(',').map(x=>x.trim()).filter(Boolean):[],gstin:a[3]||'',billwise:a[4]||''}));}
+function parseItems(t){return t.split('\n').map(l=>l.split('|').map(x=>x.trim())).filter(a=>a[0]).map(a=>({name:a[0],unit:a[1]||'Nos',gst:a[2]||'',aliases:a[3]?a[3].split(',').map(x=>x.trim()).filter(Boolean):[],hsn:a[4]||''}));}
 const r2=x=>Math.round(x*100+1e-6)/100;
 const num=v=>String(v??'').trim()===''?NaN:Number(v);
 const validDate=d=>/^\d{4}-\d\d-\d\d$/.test(d)&&!isNaN(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
@@ -27,7 +27,7 @@ function compute(d,cfg){
   if(!validDate(d.date))errors.push('Date galat hai');
   if(d.refDate&&!validDate(d.refDate))errors.push('Bill date galat hai');
   const inter=party&&norm(party.state)!==norm(cfg.state);
-  const out=d.type==='Sales'||d.type==='Credit Note';
+  const out=['Sales','Sales Order','Credit Note'].includes(d.type);
   (d.items||[]).forEach((it,k)=>{
     const m=stock[num(it.item)],qty=num(it.qty),rate=num(it.rate),gst=num(it.gst),n=`Item ${k+1}: `;
     if(!m)errors.push(n+'item chuniye');
@@ -35,29 +35,46 @@ function compute(d,cfg){
     if(!(rate>0&&isFinite(rate)))errors.push(n+'rate bharein');
     if(!(gst>=0&&gst<=100))errors.push(n+'GST % bharein');
     if(!m||!(qty>0)||!(rate>0)||!(gst>=0))return;
-    const amount=r2(qty*rate);items.push({name:m.name,unit:m.unit,qty,rate,gst,amount});
+    const disc=num(it.disc)||0;
+    if(!(disc>=0&&disc<100))errors.push(n+'discount % galat hai');
+    const amount=r2(qty*rate*(1-disc/100));items.push({name:m.name,unit:m.unit,qty,rate,gst,disc,amount});
     for(const h of inter?['IGST']:['CGST','SGST']){
       const L=cfg[(out?'out':'in')+h];taxes[L]=(taxes[L]||0)+amount*gst/100/(inter?1:2);}
   });
   if(!(d.items||[]).length)errors.push('Koi item nahi');
+  const freight=r2(num(d.freight)||0),fg=num(d.freightGst)||0;
+  if(!(freight>=0&&fg>=0&&fg<=100))errors.push('Freight galat hai');
+  if(freight>0)for(const h of inter?['IGST']:['CGST','SGST']){const L=cfg[(out?'out':'in')+h];taxes[L]=(taxes[L]||0)+freight*fg/100/(inter?1:2);}
   for(const k in taxes){taxes[k]=r2(taxes[k]);if(!taxes[k])delete taxes[k];}
   const subtotal=r2(items.reduce((s,i)=>s+i.amount,0));
-  return {errors,party,items,taxes,subtotal,total:r2(Object.values(taxes).reduce((s,x)=>s+x,subtotal))};
+  let total=r2(Object.values(taxes).reduce((s,x)=>s+x,subtotal+freight)),round=0;
+  if(String(cfg.roundoff).toLowerCase()==='yes'){round=r2(Math.round(total)-total);total=Math.round(total);}
+  return {errors,party,items,taxes,subtotal,freight,round,total};
 }
+const isMoney=t=>['Receipt','Payment','Contra','Journal'].includes(t);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function buildXml(d,c,cfg){
   const t=(n,v)=>`<${n}>${esc(v)}</${n}>`,yn=b=>b?'Yes':'No',amt=(debit,a)=>(debit?-a:a).toFixed(2);
-  const partyDebit=d.type==='Sales'||d.type==='Debit Note',ymd=s=>s.replace(/-/g,'');
-  const main={'Sales':cfg.sales,'Purchase':cfg.purchase,'Credit Note':cfg.salesRet,'Debit Note':cfg.purRet}[d.type];
+  const order=d.type.endsWith('Order'),partyDebit=['Sales','Sales Order','Debit Note'].includes(d.type),ymd=s=>s.replace(/-/g,'');
+  if(isMoney(d.type)){
+    const rec=d.type==='Receipt',line=(name,debit,extra='')=>`<ALLLEDGERENTRIES.LIST>${t('LEDGERNAME',name)}${t('ISDEEMEDPOSITIVE',yn(debit))}${t('AMOUNT',amt(debit,c.total))}${extra}</ALLLEDGERENTRIES.LIST>`;
+    const bill=d.ref&&cfg.billwise?`<BILLALLOCATIONS.LIST>${t('NAME',d.ref)}${t('BILLTYPE','Agst Ref')}${t('AMOUNT',amt(!rec,c.total))}</BILLALLOCATIONS.LIST>`:'';
+    const two=d.type==='Contra'||d.type==='Journal';
+    const party=two?line(d.dr,true):line(c.party.name,!rec,t('ISPARTYLEDGER','Yes')+bill),acc=two?line(d.cr,false):line(d.mode==='Bank'?cfg.bank:cfg.cash,rec);
+    return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES>${t('SVCURRENTCOMPANY',cfg.company)}</STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE><VOUCHER VCHTYPE="${d.type}" ACTION="Create" OBJVIEW="Accounting Voucher View">${t('DATE',ymd(d.date))}${t('VOUCHERTYPENAME',d.type)}${two?'':t('PARTYLEDGERNAME',c.party.name)}${t('NARRATION',d.narration)}${party+acc}</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
+  }
+  const main={'Sales':cfg.sales,'Purchase':cfg.purchase,'Credit Note':cfg.salesRet,'Debit Note':cfg.purRet,'Sales Order':cfg.sales,'Purchase Order':cfg.purchase}[d.type];
   const entry=(tag,l,debit,a,extra='')=>`<${tag}>${t('LEDGERNAME',l)}${t('ISDEEMEDPOSITIVE',yn(debit))}${t('AMOUNT',amt(debit,a))}${extra}</${tag}>`;
   let bill=t('ISPARTYLEDGER','Yes');
-  if(d.ref&&cfg.billwise)bill+=`<BILLALLOCATIONS.LIST>${t('NAME',d.ref)}${t('BILLTYPE',d.type.includes('Note')?'Agst Ref':'New Ref')}${t('AMOUNT',amt(partyDebit,c.total))}</BILLALLOCATIONS.LIST>`;
+  if(d.ref&&cfg.billwise&&!order)bill+=`<BILLALLOCATIONS.LIST>${t('NAME',d.ref)}${t('BILLTYPE',d.type.includes('Note')?'Agst Ref':'New Ref')}${t('AMOUNT',amt(partyDebit,c.total))}</BILLALLOCATIONS.LIST>`;
   let body=entry('LEDGERENTRIES.LIST',c.party.name,partyDebit,c.total,bill);
   for(const i of c.items){
     const debit=!partyDebit,q=`${i.qty} ${i.unit}`,a=t('AMOUNT',amt(debit,i.amount)),qs=t('ACTUALQTY',q)+t('BILLEDQTY',q);
-    body+=`<ALLINVENTORYENTRIES.LIST>${t('STOCKITEMNAME',i.name)}${t('ISDEEMEDPOSITIVE',yn(debit))}${t('RATE',i.rate+'/'+i.unit)}${a}${qs}<BATCHALLOCATIONS.LIST>${t('GODOWNNAME',cfg.godown)}${t('BATCHNAME','Primary Batch')}${a}${qs}</BATCHALLOCATIONS.LIST>${entry('ACCOUNTINGALLOCATIONS.LIST',main,debit,i.amount)}</ALLINVENTORYENTRIES.LIST>`;
+    body+=`<ALLINVENTORYENTRIES.LIST>${t('STOCKITEMNAME',i.name)}${t('ISDEEMEDPOSITIVE',yn(debit))}${t('RATE',i.rate+'/'+i.unit)}${a}${qs}${i.disc?t('DISCOUNT',i.disc):''}<BATCHALLOCATIONS.LIST>${t('GODOWNNAME',cfg.godown)}${t('BATCHNAME','Primary Batch')}${order?t('ORDERNO',d.ref||'TV-'+ymd(d.date))+t('ORDERDUEDATE',ymd(d.date)):''}${a}${qs}</BATCHALLOCATIONS.LIST>${entry('ACCOUNTINGALLOCATIONS.LIST',main,debit,i.amount)}</ALLINVENTORYENTRIES.LIST>`;
   }
   for(const l in c.taxes)body+=entry('LEDGERENTRIES.LIST',l,!partyDebit,c.taxes[l]);
+  if(c.freight)body+=entry('LEDGERENTRIES.LIST',cfg.freightLedger,!partyDebit,c.freight);
+  if(c.round)body+=entry('LEDGERENTRIES.LIST',cfg.roundLedger,!partyDebit,c.round);
   return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES>${t('SVCURRENTCOMPANY',cfg.company)}</STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE><VOUCHER VCHTYPE="${d.type}" ACTION="Create" OBJVIEW="Invoice Voucher View">`
    +t('DATE',ymd(d.date))+t('EFFECTIVEDATE',ymd(d.date))+t('VOUCHERTYPENAME',d.type)+t('PARTYLEDGERNAME',c.party.name)+t('PERSISTEDVIEW','Invoice Voucher View')+t('ISINVOICE','Yes')+t('NARRATION',d.narration)
    +(d.ref?t('REFERENCE',d.ref):'')+(d.refDate?t('REFERENCEDATE',ymd(d.refDate)):'')+body+'</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
