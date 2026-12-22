@@ -1,0 +1,16 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font-family:sans-serif;margin:12px;background:#f4f6f8;color:#111}input,select,textarea,button{width:100%;box-sizing:border-box;padding:10px;margin:4px 0 8px;font-size:16px}
+button{background:#1557b0;color:#fff;border:0;border-radius:8px}button:disabled{background:#999}.card{background:#fff;border-radius:10px;padding:10px;margin:8px 0}#err{color:#b00020}pre{white-space:pre-wrap}</style></head><body>
+<h3>Tally Voice</h3>
+<button id="mic">🎤 Bolkar likhein</button>
+<textarea id="cmd" rows="3" placeholder="Sharma Traders ko 10 keyboard 500 ke rate se becho"></textarea>
+<button id="go">Samjho</button><div id="msg"></div>
+<div class="card" id="form" hidden>
+ Type<select id="type"></select>Party<select id="party"></select>
+ Date<input type="date" id="date">Bill / Ref no.<input id="ref">Bill date<input type="date" id="refDate">
+ <div id="items"></div><button id="add">+ Item</button><pre id="sum"></pre><div id="err"></div>
+ <button id="send" disabled>Tally mein post karein</button><button id="cancel">Cancel</button>
+</div>
+<details class="card" id="set"><summary>Settings</summary><div id="fields"></div><button id="save">Save</button><button id="test">Tally connection test</button></details>
+<details class="card"><summary>Log</summary><button id="showlog">Log dikhayein</button><textarea id="log" rows="8" readonly></textarea></details>
+<script src="logic.js"></script><script src="app.js"></script></body></html>

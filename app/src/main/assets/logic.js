@@ -1,0 +1,69 @@
+const TYPES=['Sales','Purchase','Credit Note','Debit Note'];
+const norm=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu,' ').trim().split(/\s+/).join(' ');
+function ratio(a,b){ // indel similarity 0-100
+  if(!a||!b)return 0;let p=new Array(b.length+1).fill(0);
+  for(const ch of a){const c=[0];for(let j=1;j<=b.length;j++)c[j]=ch===b[j-1]?p[j-1]+1:Math.max(p[j],c[j-1]);p=c;}
+  return 200*p[b.length]/(a.length+b.length);
+}
+const sortT=s=>s.split(' ').sort().join(' ');
+function match(spoken,masters){ // index of a sure match, else -1
+  const q=norm(spoken),nums=s=>(s.match(/\d+/g)||[]).join();
+  const r=masters.map((m,i)=>({i,n:norm(m.name),s:Math.max(...[m.name,...(m.aliases||[])].map(x=>Math.max(ratio(q,norm(x)),ratio(sortT(q),sortT(norm(x))))))})).sort((a,b)=>b.s-a.s);
+  if(!q||!r.length)return -1;const [a,b={s:0}]=r;
+  return (a.s===100&&b.s<100)||(a.s>=92&&a.s-b.s>=5&&nums(q)===nums(a.n))?a.i:-1;
+}
+// "Name | state" or "Name | unit | gst", optional last field: alias1, alias2
+function parseParties(t){return t.split('\n').map(l=>l.split('|').map(x=>x.trim())).filter(a=>a[0]).map(a=>({name:a[0],state:a[1]||'',aliases:a[2]?a[2].split(',').map(x=>x.trim()).filter(Boolean):[]}));}
+function parseItems(t){return t.split('\n').map(l=>l.split('|').map(x=>x.trim())).filter(a=>a[0]).map(a=>({name:a[0],unit:a[1]||'Nos',gst:a[2]||'',aliases:a[3]?a[3].split(',').map(x=>x.trim()).filter(Boolean):[]}));}
+const r2=x=>Math.round(x*100+1e-6)/100;
+const num=v=>String(v??'').trim()===''?NaN:Number(v);
+const validDate=d=>/^\d{4}-\d\d-\d\d$/.test(d)&&!isNaN(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+function compute(d,cfg){
+  const errors=[],taxes={},items=[],parties=parseParties(cfg.parties),stock=parseItems(cfg.items);
+  const party=parties[num(d.party)];
+  if(!TYPES.includes(d.type))errors.push('Voucher type chuniye');
+  if(!party)errors.push('Party chuniye');else if(!party.state)errors.push('Party ka state Settings mein bharein');
+  if(!cfg.company||!cfg.state)errors.push('Settings mein company aur state bharein');
+  if(!validDate(d.date))errors.push('Date galat hai');
+  if(d.refDate&&!validDate(d.refDate))errors.push('Bill date galat hai');
+  const inter=party&&norm(party.state)!==norm(cfg.state);
+  const out=d.type==='Sales'||d.type==='Credit Note';
+  (d.items||[]).forEach((it,k)=>{
+    const m=stock[num(it.item)],qty=num(it.qty),rate=num(it.rate),gst=num(it.gst),n=`Item ${k+1}: `;
+    if(!m)errors.push(n+'item chuniye');
+    if(!(qty>0&&isFinite(qty)))errors.push(n+'qty bharein');
+    if(!(rate>0&&isFinite(rate)))errors.push(n+'rate bharein');
+    if(!(gst>=0&&gst<=100))errors.push(n+'GST % bharein');
+    if(!m||!(qty>0)||!(rate>0)||!(gst>=0))return;
+    const amount=r2(qty*rate);items.push({name:m.name,unit:m.unit,qty,rate,gst,amount});
+    for(const h of inter?['IGST']:['CGST','SGST']){
+      const L=cfg[(out?'out':'in')+h];taxes[L]=(taxes[L]||0)+amount*gst/100/(inter?1:2);}
+  });
+  if(!(d.items||[]).length)errors.push('Koi item nahi');
+  for(const k in taxes){taxes[k]=r2(taxes[k]);if(!taxes[k])delete taxes[k];}
+  const subtotal=r2(items.reduce((s,i)=>s+i.amount,0));
+  return {errors,party,items,taxes,subtotal,total:r2(Object.values(taxes).reduce((s,x)=>s+x,subtotal))};
+}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function buildXml(d,c,cfg){
+  const t=(n,v)=>`<${n}>${esc(v)}</${n}>`,yn=b=>b?'Yes':'No',amt=(debit,a)=>(debit?-a:a).toFixed(2);
+  const partyDebit=d.type==='Sales'||d.type==='Debit Note',ymd=s=>s.replace(/-/g,'');
+  const main={'Sales':cfg.sales,'Purchase':cfg.purchase,'Credit Note':cfg.salesRet,'Debit Note':cfg.purRet}[d.type];
+  const entry=(tag,l,debit,a,extra='')=>`<${tag}>${t('LEDGERNAME',l)}${t('ISDEEMEDPOSITIVE',yn(debit))}${t('AMOUNT',amt(debit,a))}${extra}</${tag}>`;
+  let bill=t('ISPARTYLEDGER','Yes');
+  if(d.ref&&cfg.billwise)bill+=`<BILLALLOCATIONS.LIST>${t('NAME',d.ref)}${t('BILLTYPE',d.type.includes('Note')?'Agst Ref':'New Ref')}${t('AMOUNT',amt(partyDebit,c.total))}</BILLALLOCATIONS.LIST>`;
+  let body=entry('LEDGERENTRIES.LIST',c.party.name,partyDebit,c.total,bill);
+  for(const i of c.items){
+    const debit=!partyDebit,q=`${i.qty} ${i.unit}`,a=t('AMOUNT',amt(debit,i.amount)),qs=t('ACTUALQTY',q)+t('BILLEDQTY',q);
+    body+=`<ALLINVENTORYENTRIES.LIST>${t('STOCKITEMNAME',i.name)}${t('ISDEEMEDPOSITIVE',yn(debit))}${t('RATE',i.rate+'/'+i.unit)}${a}${qs}<BATCHALLOCATIONS.LIST>${t('GODOWNNAME',cfg.godown)}${t('BATCHNAME','Primary Batch')}${a}${qs}</BATCHALLOCATIONS.LIST>${entry('ACCOUNTINGALLOCATIONS.LIST',main,debit,i.amount)}</ALLINVENTORYENTRIES.LIST>`;
+  }
+  for(const l in c.taxes)body+=entry('LEDGERENTRIES.LIST',l,!partyDebit,c.taxes[l]);
+  return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES>${t('SVCURRENTCOMPANY',cfg.company)}</STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE><VOUCHER VCHTYPE="${d.type}" ACTION="Create" OBJVIEW="Invoice Voucher View">`
+   +t('DATE',ymd(d.date))+t('EFFECTIVEDATE',ymd(d.date))+t('VOUCHERTYPENAME',d.type)+t('PARTYLEDGERNAME',c.party.name)+t('PERSISTEDVIEW','Invoice Voucher View')+t('ISINVOICE','Yes')+t('NARRATION',d.narration)
+   +(d.ref?t('REFERENCE',d.ref):'')+(d.refDate?t('REFERENCEDATE',ymd(d.refDate)):'')+body+'</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
+}
+function tallyStatus(status,text,sent){
+  if(!status)return sent?'UNKNOWN':'FAILED';
+  const n=g=>Number((text.match(new RegExp(`<${g}>\\s*(\\d+)`))||[])[1]||0);
+  return status<300&&n('CREATED')===1&&!n('ERRORS')&&!n('EXCEPTIONS')&&!text.includes('<LINEERROR>')?'SUCCESS':'FAILED';
+}
