@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const FIELDS=[['address','Company address',''],['gstin','Company GSTIN',''],['tally','Tally URL','http://192.168.1.10:9000'],['company','Company name (exact)',''],['state','Company state','Uttar Pradesh'],
+const FIELDS=[['address','Company address',''],['gstin','Company GSTIN',''],['gstReg','GST registration name in Tally (e.g. Uttar Pradesh Registration)',''],['tally','Tally URL','http://192.168.1.10:9000'],['company','Company name (exact)',''],['state','Company state','Uttar Pradesh'],
 ['gemini','Gemini API key (ya neeche Ollama)',''],['model','Gemini model','gemini-3.5-flash-lite'],['ollama','Ollama URL (key khali ho to)','http://192.168.1.10:11434'],['omodel','Ollama model','qwen2.5:7b'],
 ['lang','Voice language','hi-IN'],['parties','Parties: Name | State | alias | GSTIN',''],['items','Stock: Name | Unit | GST% | alias | HSN',''],
 ['sales','Sales ledger','Sales Account'],['purchase','Purchase ledger','Purchase Account'],['salesRet','Sales Return ledger','Sales Return'],['purRet','Purchase Return ledger','Purchase Return'],
@@ -20,7 +20,7 @@ const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6000
 let S,step=1;
 const fresh=()=>({type:'',items:[],party:'',number:'',vchid:0,unknown:false});
 function opts(sel,list){sel.innerHTML='';[['','-- chunein --'],...list.map((m,i)=>[String(i),m.name])].forEach(([v,n])=>sel.add(new Option(n,v)))}
-const draft=()=>({type:S.type,party:$('party').value,date:$('date').value,ref:S.type==='Sales'?'':$('ref').value.trim(),refDate:S.type==='Sales'?'':$('refDate').value,narration:transcript||'Tally Voice app',items:S.items,freight:$('freight').value,freightGst:$('fgst').value});
+const draft=()=>({type:S.type,party:$('party').value,date:$('date').value,ref:S.type==='Sales'?'':$('ref').value.trim(),refDate:S.type==='Sales'?'':$('refDate').value,narration:transcript||'Tally Voice app',items:S.items,vno:$('vno').value.trim(),freight:$('freight').value,freightGst:$('fgst').value});
 const calc=()=>compute(draft(),cfg);
 function show(n){
   step=n;say('');$('money').hidden=$('jv').hidden=$('tools').hidden=true;$('set').hidden=true;$('hist').hidden=true;tab('navhome');$('steps').hidden=false;
@@ -29,7 +29,7 @@ function show(n){
   $('title').textContent=S.type?S.type:'Tally Voice';document.body.dataset.type=S.type;translate();
 }
 function reset(){
-  S=fresh();transcript='';['cmd','ref','refDate','qty','rate','gst','disc','freight','fgst'].forEach(i=>$(i).value='');
+  S=fresh();transcript='';['cmd','vno','ref','refDate','qty','rate','gst','disc','freight','fgst'].forEach(i=>$(i).value='');
   opts($('party'),parseParties(cfg.parties));opts($('item'),parseItems(cfg.items));$('date').value=today();list();show(1);
 }
 function choose(t){S.type=t;$('bill').hidden=t==='Sales';show(2)}
@@ -143,7 +143,7 @@ window.goBack=()=>{
   if(step>1)return show(step-1);
   Android.exit();
 };
-const AUTO=['parties','items','billwise'],BASIC=['tally','company','state','address','gstin','gemini'],SHOWN=FIELDS.filter(f=>!AUTO.includes(f[0]));
+const AUTO=['parties','items','billwise'],BASIC=['tally','company','state','address','gstin','gstReg','gemini'],SHOWN=FIELDS.filter(f=>!AUTO.includes(f[0]));
 const fieldHtml=f=>`<label>${f[1]}<input id="s_${f[0]}" ${f[0]==='gemini'?'type="password"':''}></label>`;
 $('fields').innerHTML=BASIC.map(k=>fieldHtml(SHOWN.find(f=>f[0]===k))).join('')+'<details><summary>Advanced (ledger aur AI ke naam)</summary><p></p>'+SHOWN.filter(f=>!BASIC.includes(f[0])).map(fieldHtml).join('')+'</details>';
 SHOWN.forEach(f=>$('s_'+f[0]).value=cfg[f[0]]);
@@ -293,7 +293,7 @@ function editRow(r){
   if(r.d.cr)return journal(r);if(isMoney(r.d.type))return money(r);
   reset();const ps=parseParties(cfg.parties),st=parseItems(cfg.items),find=(a,n)=>{const i=a.findIndex(x=>x.name===n);return i<0?'':String(i)};
   S.dbid=r.id;S.saved=true;S.type=r.d.type;S.items=r.c.items.map(i=>({heard:i.name,item:find(st,i.name),qty:i.qty,rate:i.rate,gst:i.gst,disc:i.disc||''}));
-  $('freight').value=r.d.freight||'';$('fgst').value=r.d.freightGst||'';
+  $('vno').value=r.d.vno||'';$('freight').value=r.d.freight||'';$('fgst').value=r.d.freightGst||'';
   transcript=r.d.narration;$('party').value=find(ps,r.c.party.name);$('date').value=r.d.date;$('ref').value=r.d.ref||'';$('refDate').value=r.d.refDate||'';
   choose(S.type);list();
 }

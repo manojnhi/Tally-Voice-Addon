@@ -76,7 +76,9 @@ function buildXml(d,c,cfg){
   if(c.freight)body+=entry('LEDGERENTRIES.LIST',cfg.freightLedger,!partyDebit,c.freight);
   if(c.round)body+=entry('LEDGERENTRIES.LIST',cfg.roundLedger,!partyDebit,c.round);
   return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES>${t('SVCURRENTCOMPANY',cfg.company)}</STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE><VOUCHER VCHTYPE="${d.type}" ACTION="Create" OBJVIEW="Invoice Voucher View">`
-   +t('DATE',ymd(d.date))+t('EFFECTIVEDATE',ymd(d.date))+t('VOUCHERTYPENAME',d.type)+t('PARTYLEDGERNAME',c.party.name)+t('PERSISTEDVIEW','Invoice Voucher View')+t('ISINVOICE','Yes')+t('NARRATION',d.narration)
+   +t('DATE',ymd(d.date))+t('EFFECTIVEDATE',ymd(d.date))+(d.vno?t('VOUCHERNUMBER',d.vno):'')+t('VCHENTRYMODE','Item Invoice')
+   +t('STATENAME',c.party.state)+t('PLACEOFSUPPLY',c.party.state)+t('COUNTRYOFRESIDENCE','India')+(c.party.gstin?t('PARTYGSTIN',c.party.gstin):'')
+   +(cfg.gstin&&cfg.gstReg?`<GSTREGISTRATION TAXTYPE="GST" TAXREGISTRATION="${esc(cfg.gstin)}">${esc(cfg.gstReg)}</GSTREGISTRATION>`+t('CMPGSTIN',cfg.gstin)+t('CMPGSTSTATE',cfg.state):'')+t('VOUCHERTYPENAME',d.type)+t('PARTYLEDGERNAME',c.party.name)+t('PERSISTEDVIEW','Invoice Voucher View')+t('ISINVOICE','Yes')+t('NARRATION',d.narration)
    +(d.ref?t('REFERENCE',d.ref):'')+(d.refDate?t('REFERENCEDATE',ymd(d.refDate)):'')+body+'</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
 }
 function tallyStatus(status,text,sent){
