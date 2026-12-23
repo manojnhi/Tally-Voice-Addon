@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
         android.app.KeyguardManager k = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
         if (k.isDeviceSecure()) {
             web.setVisibility(android.view.View.INVISIBLE);
-            startActivityForResult(k.createConfirmDeviceCredentialIntent("Tally Voice", "Unlock to continue"), 4);
+            startActivityForResult(k.createConfirmDeviceCredentialIntent("MobiPrimo", "Unlock to continue"), 4);
         }
     }
 

@@ -4,7 +4,7 @@ const FIELDS=[['address','Company address',''],['gstin','Company GSTIN',''],['gs
 ['lang','Voice language','hi-IN'],['parties','Parties: Name | State | alias | GSTIN',''],['items','Stock: Name | Unit | GST% | alias | HSN',''],
 ['sales','Sales ledger',''],['purchase','Purchase ledger',''],['salesRet','Sales Return ledger',''],['purRet','Purchase Return ledger',''],
 ['outCGST','Output CGST',''],['outSGST','Output SGST',''],['outIGST','Output IGST',''],['inCGST','Input CGST',''],['inSGST','Input SGST',''],['inIGST','Input IGST',''],['outUTGST','Output UTGST',''],['inUTGST','Input UTGST',''],
-['gstMode','GST ledger type','common'],['godown','Godown',''],['roundoff','Round off total? (yes / blank)',''],['roundLedger','Round off ledger',''],['freightLedger','Freight ledger',''],['cash','Cash ledger',''],['bank','Bank ledger',''],['billwise','Party bill-wise enabled? (yes / blank)','yes']];
+['gstMode','GST ledger type','common'],['godown','Godown',''],['roundoff','Round off total? (blank = yes, no = off)',''],['roundLedger','Round off ledger',''],['freightLedger','Freight ledger',''],['cash','Cash ledger',''],['bank','Bank ledger',''],['billwise','Party bill-wise enabled? (yes / blank)','yes']];
 const load=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch(e){return f}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 let cfg=Object.fromEntries(FIELDS.map(f=>[f[0],f[2]]));Object.assign(cfg,load('cfg',{}));
@@ -18,15 +18,15 @@ function log(e){const l=load('log',[]);l.unshift({time:new Date().toISOString(),
 const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)};
 
 let S,step=1;
-const fresh=()=>({type:'',items:[],party:'',number:'',vchid:0,unknown:false});
+const fresh=()=>({type:'',items:[],exp:[],party:'',number:'',vchid:0,unknown:false});
 function opts(sel,list){sel.innerHTML='';[['','-- select --'],...list.map((m,i)=>[String(i),m.name])].forEach(([v,n])=>sel.add(new Option(n,v)))}
-const draft=()=>({type:S.type,party:$('party').value,date:$('date').value,ref:S.type==='Sales'?'':$('ref').value.trim(),refDate:S.type==='Sales'?'':$('refDate').value,narration:transcript||'Tally Voice app',items:S.items,vno:$('vno').value.trim(),freight:$('freight').value,freightGst:$('fgst').value});
+const draft=()=>({type:S.type,party:$('party').value,date:$('date').value,ref:S.type==='Sales'?'':$('ref').value.trim(),refDate:S.type==='Sales'?'':$('refDate').value,narration:transcript||'MobiPrimo app',items:S.items,vno:$('vno').value.trim(),freight:$('freight').value,freightGst:$('fgst').value,expenses:S.exp||[]});
 const calc=()=>compute(draft(),cfg);
 function show(n){
   step=n;say('');$('money').hidden=$('jv').hidden=$('tools').hidden=true;$('set').hidden=true;$('hist').hidden=true;tab('navhome');$('steps').hidden=false;
   for(let i=1;i<=5;i++)$('s'+i).hidden=i!==n;
   [...$('steps').children].forEach((e,i)=>e.className=i<n?'on':'');
-  $('title').textContent=S.type?S.type:'Tally Voice';document.body.dataset.type=S.type;translate();
+  $('title').textContent=S.type?S.type:'MobiPrimo';document.body.dataset.type=S.type;translate();
 }
 function reset(){
   S=fresh();transcript='';['cmd','vno','ref','refDate','qty','rate','gst','disc','freight','fgst'].forEach(i=>$(i).value='');
@@ -62,7 +62,7 @@ function invoice(c,d=draft(),no=S.number){
   return `<div class="inv"><h3>${T(title)}</h3><b>${esc(cfg.company)}</b><br>${esc(cfg.address)}<br>GSTIN: ${esc(cfg.gstin||'-')}<hr>
 ${T('No.')}: <b>${esc(no||T('Assigned by Tally'))}</b> &nbsp; ${T('Date')}: ${esc(d.date.split('-').reverse().join('-'))}${d.ref?'<br>'+T('Ref')+': '+esc(d.ref):''}<br>${T('Party')}: <b>${esc(c.party.name)}</b>, ${esc(c.party.state)}<br>GSTIN: ${esc(c.party.gstin||'-')}
 <table><tr><th>${T('Item')} / HSN</th><th>${T('Qty')}</th><th>${T('Rate')}</th><th>GST</th><th>${T('Amount')}</th></tr>${c.items.map(i=>`<tr><td>${esc(i.name)}<br><small>${esc(stock.find(s=>s.name===i.name)?.hsn||'')}</small></td><td>${i.qty} ${esc(i.unit)}</td><td>${m(i.rate)}${i.disc?'<br><small>-'+i.disc+'%</small>':''}</td><td>${i.gst}%</td><td>${m(i.amount)}</td></tr>`).join('')}
-<tr><td colspan="4">${T('Subtotal')}</td><td>${m(c.subtotal)}</td></tr>${c.freight?`<tr><td colspan="4">Freight</td><td>${m(c.freight)}</td></tr>`:''}${Object.entries(c.taxes).map(([k,v])=>`<tr><td colspan="4">${esc(k)}</td><td>${m(v)}</td></tr>`).join('')}${c.round?`<tr><td colspan="4">Round Off</td><td>${m(c.round)}</td></tr>`:''}<tr><th colspan="4">${T('TOTAL')} ₹</th><th>${m(c.total)}</th></tr></table>
+<tr><td colspan="4">${T('Subtotal')}</td><td>${m(c.subtotal)}</td></tr>${(c.exps||(c.freight?[{ledger:'Freight',amount:c.freight,withGst:true}]:[])).filter(e=>e.withGst).map(e=>`<tr><td colspan="4">${esc(e.ledger)}</td><td>${m(e.amount)}</td></tr>`).join('')}${Object.entries(c.taxes).map(([k,v])=>`<tr><td colspan="4">${esc(k)}</td><td>${m(v)}</td></tr>`).join('')}${(c.exps||[]).filter(e=>!e.withGst).map(e=>`<tr><td colspan="4">${esc(e.ledger)}</td><td>${m(e.amount)}</td></tr>`).join('')}${c.round?`<tr><td colspan="4">Round Off</td><td>${m(c.round)}</td></tr>`:''}<tr><th colspan="4">${T('TOTAL')} ₹</th><th>${m(c.total)}</th></tr></table>
 Rupees ${words(Math.floor(Math.round(c.total*100)/100))}${paise?' and '+words(paise)+' Paise':''} Only<br><br><div style="text-align:right">For ${esc(cfg.company)}<br><br>${T('Authorised Signatory')}</div></div>`;
 }
 function generate(){
@@ -87,7 +87,7 @@ async function send(){
   busy=true;$('post').disabled=true;
   const key=[cfg.company,d.type,c.party.name,d.ref,d.date,c.total].join('|');
   const warn=S.unknown?'⚠ Check the Day Book first!\n':load('sent',[]).includes(key)?'⚠ A similar voucher has already been sent!\n':'';
-  if(!await ask(`${warn}${d.type}: ${c.party.name}\nTotal ₹${c.total.toFixed(2)}\n\nPost to Tally?`)){busy=false;$('post').disabled=false;return log({status:'CANCELLED'})}
+  if(!await ask(`${warn}${c.noGst?.length?'⚠ No GST on: '+c.noGst.join(', ')+'\n':''}${d.type}: ${c.party.name}\nTotal ₹${c.total.toFixed(2)}\n\nPost to Tally?`)){busy=false;$('post').disabled=false;return log({status:'CANCELLED'})}
   say('Sending to Tally...');
   const v={company:cfg.company,d,c};S.dbid=dbPut(S.dbid,'unknown',v);
   const xml=buildXml(d,c,{...cfg,billwise:(c.party.billwise||cfg.billwise).toLowerCase()==='yes'});
@@ -178,7 +178,8 @@ async function sync(quiet){
   try{
     const f='NAME,LEDSTATENAME,PARTYGSTIN,ISBILLWISEON,LEDMAILINGDETAILS.*,LEDGSTREGDETAILS.*';
     const led=[...await tallyList('Ledger',f,'Sundry Debtors'),...await tallyList('Ledger',f,'Sundry Creditors')];
-    const stk=await tallyList('StockItem','NAME,BASEUNITS,GSTDETAILS.*,HSNDETAILS.*');
+    const stk=await tallyList('StockItem','NAME,PARENT,BASEUNITS,GSTDETAILS.*,HSNDETAILS.*');
+    const groups={};try{for(const g of await query('StockGroup','NAME,PARENT,GSTDETAILS.*'))groups[g.getAttribute('NAME')]=g}catch(e){}
     if(!led.length&&!stk.length)throw new Error('No party or item found in Tally. Check the company name.');
     if(quiet&&(S.type||!$('set').hidden||!$('hist').hidden))return;
     const oldP=parseParties(cfg.parties),oldI=parseItems(cfg.items);let skipped=0;
@@ -186,8 +187,8 @@ async function sync(quiet){
     const parties=led.filter(usable).map(e=>{const name=e.getAttribute('NAME'),o=oldP.find(p=>p.name===name);
       return{name,state:field(val(e,'LEDSTATENAME','STATE'))||o?.state||'',aliases:o?.aliases||[],gstin:field(val(e,'PARTYGSTIN','GSTIN')),billwise:val(e,'ISBILLWISEON')}});
     const items=stk.filter(usable).map(e=>{const name=e.getAttribute('NAME'),o=oldI.find(i=>i.name===name);
-      const gst=all(e,'RATEDETAILS.LIST').filter(x=>/^(igst|integrated tax)$/i.test(val(x,'GSTRATEDUTYHEAD'))).map(x=>val(x,'GSTRATE')).filter(Boolean).pop();
-      return[name,field(val(e,'BASEUNITS'))||'Nos',gst?parseFloat(gst):o?.gst||'',(o?.aliases||[]).join(', '),field(val(e,'HSNCODE'))||o?.hsn||''].join(' | ')});
+      let gst=gstRate(e);for(let g=groups[val(e,'PARENT')],n=0;g&&gst===''&&n<20;g=groups[val(g,'PARENT')],n++)gst=gstRate(g);
+      return[name,field(val(e,'BASEUNITS'))||'Nos',gst!==''?gst:o?.gst||'',(o?.aliases||[]).join(', '),field(val(e,'HSNCODE'))||o?.hsn||''].join(' | ')});
     cfg.ledgers=(await query('Ledger','NAME,PARENT')).filter(e=>e.getAttribute('NAME')).map(e=>[e.getAttribute('NAME'),val(e,'PARENT')]);
     await autoSetup();
     cfg.parties=partyText(parties);cfg.items=items.join('\n');store('cfg',cfg);
@@ -294,11 +295,11 @@ function editRow(r){
   if(r.d.cr)return journal(r);if(isMoney(r.d.type))return money(r);
   reset();const ps=parseParties(cfg.parties),st=parseItems(cfg.items),find=(a,n)=>{const i=a.findIndex(x=>x.name===n);return i<0?'':String(i)};
   S.dbid=r.id;S.saved=true;S.type=r.d.type;S.items=r.c.items.map(i=>({heard:i.name,item:find(st,i.name),qty:i.qty,rate:i.rate,gst:i.gst,disc:i.disc||''}));
-  $('vno').value=r.d.vno||'';$('freight').value=r.d.freight||'';$('fgst').value=r.d.freightGst||'';
+  $('vno').value=r.d.vno||'';$('freight').value=$('fgst').value='';S.exp=(r.d.expenses||[]).map(e=>({...e}));if(num(r.d.freight)>0)S.exp.push({ledger:cfg.freightLedger,amount:r.d.freight,withGst:true,gst:r.d.freightGst||0});
   transcript=r.d.narration;$('party').value=find(ps,r.c.party.name);$('date').value=r.d.date;$('ref').value=r.d.ref||'';$('refDate').value=r.d.refDate||'';
   choose(S.type);list();
 }
-$('backup').onclick=()=>Android.saveFile('tallyvoice-backup-'+today()+'.json',JSON.stringify({cfg:{...cfg,gemini:''},rows:JSON.parse(Android.dbAll())}));
+$('backup').onclick=()=>Android.saveFile('mobiprimo-backup-'+today()+'.json',JSON.stringify({cfg:{...cfg,gemini:''},rows:JSON.parse(Android.dbAll())}));
 $('restore').onclick=()=>Android.openFile();
 window.onSaved=ok=>say(ok?'Backup saved':'Backup failed');
 window.onRestore=text=>{try{
@@ -424,7 +425,7 @@ $('companies').onclick=()=>run(async()=>{
 });
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden)return;const rs=JSON.parse(Android.dbAll());
-  if(rs.length)Android.autoBackup('tallyvoice-auto-'+today()+'.json',JSON.stringify({cfg:{...cfg,gemini:''},rows:rs}));
+  if(rs.length)Android.autoBackup('mobiprimo-auto-'+today()+'.json',JSON.stringify({cfg:{...cfg,gemini:''},rows:rs}));
 });
 
 async function cancelRow(r){
@@ -432,7 +433,7 @@ async function cancelRow(r){
   busy=true;
   if(await ask(`Cancel this ${r.d.type} of ₹${r.c.total.toFixed(2)} in Tally?`)){
     const d=r.d.date.replace(/-/g,'');
-    const res=await http(cfg.tally,{'Content-Type':'text/xml; charset=utf-8'},`<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(cfg.company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE><VOUCHER DATE="${d}" TAGNAME="MASTERID" TAGVALUE="${r.vchid}" VCHTYPE="${r.d.type}" ACTION="Cancel"><NARRATION>Cancelled from Tally Voice</NARRATION></VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`);
+    const res=await http(cfg.tally,{'Content-Type':'text/xml; charset=utf-8'},`<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(cfg.company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE><VOUCHER DATE="${d}" TAGNAME="MASTERID" TAGVALUE="${r.vchid}" VCHTYPE="${r.d.type}" ACTION="Cancel"><NARRATION>Cancelled from MobiPrimo</NARRATION></VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`);
     log({status:'CANCEL',response:res.text});
     const ok=res.status===200&&/<(CANCELLED|ALTERED)>\s*[1-9]/.test(res.text)&&!res.text.includes('<LINEERROR>');
     if(ok){dbPut(r.id,'cancelled',r);history_()}
@@ -592,7 +593,8 @@ function wordSearch(q,opts){
   const scored=opts.map(o=>{const n=norm(o.text),j=n.replace(/ /g,'');
     return {o,s:words.filter(w=>[w,w.length>3?w.replace(/s$/,''):w].some(x=>n.includes(x)||j.includes(x))).length}});
   const best=Math.max(0,...scored.map(x=>x.s));
-  return best?scored.filter(x=>x.s===best).map(x=>x.o):[];
+  const starts=o=>norm(o.text).startsWith(words.join(' '))?0:1; // names starting with the typed letters first
+  return best?scored.filter(x=>x.s===best).map(x=>x.o).sort((a,b)=>starts(a)-starts(b)):[];
 }
 // Party name box is also the search box: type, then tap a match. The hidden select keeps the value.
 for(const [boxId,selId] of [['fparty','party'],['fmparty','mparty'],['fitem','item']]){
@@ -754,6 +756,7 @@ function drawLedgers(){
     const names=has(g+' '+(parent[g]||''),q)?by[g]:by[g].filter(n=>has(n,q));
     if(q&&!names.length&&!has(g,q))continue;
     add('h3',g+(parent[g]&&!/primary/i.test(parent[g])?' (under '+parent[g]+')':'')+' - '+by[g].length);
+    box.lastChild.dataset.name=g;
     for(const n of names.sort((a,b)=>a.localeCompare(b)))add('div',n);
   }
 }
@@ -823,9 +826,10 @@ function missing(keys){
 function voucherKeys(){
   const d=draft(),p=parseParties(cfg.parties)[num(d.party)],out=['Sales','Sales Order','Credit Note'].includes(d.type);
   const keys=[{'Sales':'sales','Sales Order':'sales','Purchase':'purchase','Purchase Order':'purchase','Credit Note':'salesRet','Debit Note':'purRet'}[d.type]];
-  if(cfg.gstMode!=='half'&&p&&(d.items||[]).some(i=>num(i.gst)>0))
+  if(cfg.gstMode!=='half'&&p&&(d.items||[]).some(i=>gstOf(i,parseItems(cfg.items)[num(i.item)])>0))
     for(const h of norm(p.state)!==norm(cfg.state)?['IGST']:['CGST',localHead(cfg.state)])keys.push((out?'out':'in')+h);
   if(num(d.freight)>0)keys.push('freightLedger');
+  if(compute(d,cfg).round)keys.push('roundLedger');
   return keys.filter(Boolean);
 }
 $('gen').onclick=()=>{if(!missing(voucherKeys()))generate()};
@@ -943,14 +947,14 @@ const grid=document.createElement('div'),sugg=document.createElement('div'),entr
 const scanBtn=$('scan'),gridCard=$('s3').children[1];
 entry.hidden=true;gridCard.prepend(grid);grid.after(scanBtn);
 const used=it=>it.item!==''||it.heard||String(it.qty??'')!=='';
-const showTotal=()=>{const items=S.items.filter(used),c=items.length?compute({...draft(),items},cfg):null;$('total').textContent=c?T('Total')+': ₹'+c.total.toFixed(2):''};
+const showTotal=()=>{setTimeout(taxLines);const items=S.items.filter(used),c=items.length?compute({...draft(),items},cfg):null;$('total').textContent=c?c.total.toFixed(2):''};
 function addRow(it={item:''}){
   const stock=parseItems(cfg.items),name=()=>stock[num(it.item)]?.name||it.heard||'';
-  const row=document.createElement('div');row.style.cssText='border-bottom:1px solid var(--line);padding:6px 0';
-  row.innerHTML='<div style="display:flex;gap:6px"><input data-f="name" placeholder="Item" autocomplete="off" style="flex:1;margin:0"><button type="button" class="sec" style="width:44px;margin:0;padding:0">✕</button></div><div style="display:grid;grid-template-columns:1fr 1.3fr 1fr 1fr;gap:6px">'+[['qty','Qty'],['rate','Rate'],['gst','GST %'],['disc','Disc %']].map(([f,t])=>`<input data-f="${f}" type="number" step="any" inputmode="decimal" placeholder="${t}" aria-label="${t}" style="margin:4px 0 0;padding:10px 6px">`).join('')+'</div><small></small>';
+  const row=document.createElement('div');row.style.cssText='border-bottom:1px solid var(--line);padding:3px 0';
+  row.innerHTML='<div class="gl"><input data-f="name" placeholder="Item" aria-label="Item" autocomplete="off">'+[['qty','Qty'],['rate','Rate'],['gst','GST %'],['disc','Disc %']].map(([f,t])=>`<input data-f="${f}" type="number" step="any" inputmode="decimal" aria-label="${t}">`).join('')+'<span class="per"></span><small></small></div>';
   const box=k=>row.querySelector(`[data-f=${k}]`),sum=row.querySelector('small'),item=box('name');
-  const amount=()=>{const x=num(it.qty)*num(it.rate)*(1-(num(it.disc)||0)/100);sum.textContent=x>0?'Amount ₹'+x.toFixed(2):'';showTotal()};
-  const touch=()=>{if(!S.items.includes(it))S.items.push(it);if(row===grid.lastChild)addRow()};
+  const amount=()=>{row.querySelector('.per').textContent=stock[num(it.item)]?.unit||'';if(it.item!==''&&(String(it.gst??'')===''||(cfg.myGst||{})[stock[num(it.item)]?.name]))row.classList.add('ng');if(num(it.disc)>0)row.classList.add('nd');const x=num(it.qty)*num(it.rate)*(1-(num(it.disc)||0)/100);sum.textContent=x>0?x.toFixed(2):'';showTotal()};
+  const touch=()=>{if(!S.items.includes(it))S.items.push(it)};
   item.value=name();for(const f of ['qty','rate','gst','disc'])box(f).value=it[f]??'';
   const choosePick=async k=>{
     it.item=String(k);delete it.heard;item.value=stock[k].name;it.gst=box('gst').value=stock[k].gst;sugg.remove();touch();
@@ -961,30 +965,45 @@ function addRow(it={item:''}){
     if(found&&!box('rate').value&&it.item===String(k)){it.rate=box('rate').value=String(found);amount()}
   };
   const draw=()=>{
-    sugg.innerHTML='';item.parentNode.after(sugg);
+    sugg.innerHTML='';item.parentNode.after(sugg);row.style.position='relative';sugg.className='sg';
+    sugg.style.top=(item.parentNode.offsetTop+item.offsetTop+item.offsetHeight)+'px';sugg.style.width=item.offsetWidth+'px';
     const opts=stock.map((s,i)=>({text:s.name,value:i}));
-    for(const o of wordSearch(item.value,opts).slice(0,8)){const b=button(o.text,()=>choosePick(o.value),'sec');b.type='button';b.onpointerdown=e=>e.preventDefault();sugg.append(b)}
+    for(const o of wordSearch(item.value,opts).slice(0,50)){const b=button(o.text,()=>choosePick(o.value),'sec');b.type='button';b.onpointerdown=e=>e.preventDefault();sugg.append(b)}
   };
   item.oninput=()=>{it.item='';delete it.heard;draw()};
   item.onfocus=draw;item.onblur=()=>setTimeout(()=>{if(document.activeElement!==item&&sugg.previousSibling===item.parentNode)sugg.remove()},200);
   onEnter(item,()=>{
     if(it.item!=='')return go(box('qty'));
-    if(!item.value.trim())return postNow.focus();
+    if(!item.value.trim())return goExp();
     const first=sugg.querySelector('button');first?first.click():say('No item found');
   });
-  const next=()=>{const r=row.nextSibling;if(r)go(r.querySelector('input'))};
+  const next=()=>{if(row===grid.lastChild){if(it.item===''&&!it.heard)return go(item);addRow()}go(row.nextSibling.querySelector('input'))};row.next=next;
   for(const f of ['qty','rate','gst','disc']){
     box(f).oninput=()=>{it[f]=box(f).value;touch();amount()};
     onEnter(box(f),()=>{
-      if(!(num(it.qty)>0))return go(box('qty'));
-      if(!(num(it.rate)>0))return go(box('rate'));
-      if(String(it.gst??'')==='')return go(box('gst'));
-      next();
+      const seq=['qty','rate','gst','disc'].map(box).filter(x=>x.offsetParent),n=seq[seq.indexOf(box(f))+1];
+      n?go(n):next();
     });
   }
-  row.querySelector('button').onclick=()=>{const i=S.items.indexOf(it);if(i>=0)S.items.splice(i,1);if(row===grid.lastChild)return list();row.remove();showTotal()};
+  const removeRow=()=>{const i=S.items.indexOf(it);if(i>=0)S.items.splice(i,1);if(row===grid.lastChild)return list();row.remove();showTotal()};
+  const unselect=()=>{grid.querySelectorAll('.del').forEach(e=>e.remove());grid.querySelectorAll('.picked').forEach(e=>e.classList.remove('picked'))};
+  row.addEventListener('focusin',e=>{if(e.target.dataset.f)unselect()});
+  // press and hold a row to get the delete option
+  const line=row.querySelector('.gl');let hold=0,at=null;
+  const offer=()=>{
+    clearTimeout(hold);if(!used(it)||row.querySelector('.del'))return;
+    unselect();row.classList.add('picked');document.activeElement.blur();sugg.remove();
+    const del=document.createElement('div');del.className='del';del.style.cssText='display:flex;gap:6px';
+    const b1=button('Delete item',removeRow),b2=button('Cancel',unselect,'sec');
+    for(const b of [b1,b2]){b.type='button';b.style.cssText='flex:1;margin:4px 0;padding:8px;min-height:0'}
+    b1.style.background='#b91c1c';b1.style.color='#fff';del.append(b1,b2);row.append(del);
+  };
+  line.addEventListener('pointerdown',e=>{if(e.target.dataset.f==='name')return;at=e;hold=setTimeout(offer,600)});
+  line.addEventListener('pointermove',e=>{if(at&&Math.hypot(e.clientX-at.clientX,e.clientY-at.clientY)>10)clearTimeout(hold)});
+  for(const n of ['pointerup','pointercancel','pointerleave'])line.addEventListener(n,()=>clearTimeout(hold));
+  line.addEventListener('contextmenu',e=>{if(used(it)&&e.target.dataset.f!=='name'){e.preventDefault();offer()}});
   if(it.item===undefined)it.item='';
-  grid.append(row);amount();
+  row.pick=choosePick;grid.append(row);amount();
 }
 async function findRate(p,m,type){
   let found='';
@@ -999,13 +1018,617 @@ async function findRate(p,m,type){
   if(!found)try{for(const r of rows()){const x=r.company===cfg.company&&r.d.type===type&&r.c.party.name===p.name&&r.c.items.find(i=>i.name===m.name);if(x){found=x.rate;break}}}catch(e){}
   return found;
 }
-list=function(){grid.innerHTML='';S.items.forEach(addRow);addRow();showTotal()};
+list=function(){grid.innerHTML='';S.items.forEach(x=>addRow(x));if(!S.items.length)addRow();showTotal()};
+// for phone keyboards without Enter: tapping the empty line below the rows starts the next one
+const nextLine=document.createElement('div');nextLine.style.height='36px';grid.after(nextLine);
+nextLine.onclick=()=>{const x=S.items[S.items.length-1];if(x&&num(x.qty)>0&&num(x.rate)>0)grid.lastChild.next()};
 const prune=()=>{const n=S.items.length;S.items=S.items.filter(used);return n};
+const css=document.createElement('style');
+css.textContent='.gl{display:grid;grid-template-columns:var(--cols,minmax(0,1fr) 36px 52px 32px 32px 56px);gap:2px;align-items:center}.gl input{margin:0;padding:9px 3px;font-size:13px;border-radius:6px;min-width:0;-moz-appearance:textfield;appearance:textfield}.gl input::-webkit-inner-spin-button{display:none}.gl small{text-align:right;font-size:12px;overflow:hidden}.gl button{width:auto;margin:0;padding:6px 0;background:none;border:0;color:var(--mut)}.gl input,.gl input:focus,.gl input:focus-visible{border:0!important;outline:0!important;box-shadow:none!important;background:transparent}.gl input:focus{background:#86efac!important;color:#052e16}.sg{position:absolute;left:0;z-index:4;max-height:220px;overflow:auto;background:var(--bg)}.sg button,.sg button:focus,.sg button:focus-visible{display:block;width:100%;margin:0;padding:10px 4px;min-height:0;border:0!important;outline:0!important;box-shadow:none!important;border-radius:0;background:transparent;text-align:left;font-size:13px;font-weight:500;overflow-wrap:anywhere}.picked{background:#86efac;color:#052e16;border-radius:6px}.picked .gl input{color:#052e16}.gl input{-webkit-user-select:text;-webkit-touch-callout:none}.gh span{overflow:hidden;white-space:nowrap}.gh{font-size:11px;font-weight:700;color:var(--mut);padding-bottom:4px;border-bottom:2px solid var(--line)}';
+document.head.append(css);gridCard.style.paddingLeft=gridCard.style.paddingRight='6px';
+const head=document.createElement('div');head.className='gl gh';
+head.innerHTML=['Item','Qty','Rate','GST%','Disc%','Amt'].map((t,i)=>`<span${i===5?' style="text-align:right"':''}>${t}</span>`).join('');
+grid.before(head);
 const preview=$('gen').onclick;$('gen').onclick=()=>{prune();preview();if(step!==4)list()};
 for(const id of ['freight','fgst'])$(id).addEventListener('input',showTotal);
 const scanned=window.onScan;window.onScan=c=>{
   $('item').value='';scanned(c);if($('item').value==='')return;
   const k=$('item').value,blank=grid.lastChild.querySelector('input');$('item').value='';
+  if(grid.lastChild.querySelector('input').value)addRow();
   blank.value=parseItems(cfg.items)[num(k)].name;blank.oninput();blank.value=parseItems(cfg.items)[num(k)].name;
   const first=sugg.querySelector('button');if(first)first.click();
 };
+
+// Mic and handwriting for the item grid: they appear under the row and act on the green cell
+let cell=null;
+const bar=document.createElement('div'),padHost=document.createElement('div'),padInput=document.createElement('input');
+padInput.readOnly=true;padInput.hidden=true;padInput.setAttribute('aria-label','Write here');padHost.append(padInput);
+// mic and pen sit inside the green box, which widens while it is in use
+const speakIcon=document.querySelector('button[aria-label="Speak"]').innerHTML;
+const icons=document.createElement('span');icons.style.cssText='position:absolute;display:flex;z-index:2';
+const icon=(label,html,fn)=>{const b=button('',fn);b.type='button';b.innerHTML=html;b.setAttribute('aria-label',label);b.style.cssText='width:28px;min-height:0;margin:0;padding:0;border:0;background:none;color:#052e16';b.onpointerdown=e=>e.preventDefault();return b};
+icons.append(
+  icon('Speak item field',speakIcon,()=>{closePad();micTarget=cell;voice('en-IN')}),
+  icon('Write item field',PEN,()=>{const t=cell;padInput.hidden=false;openPad(padHost,t)}));
+const scanIcon=icon('Scan barcode in item field','<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" aria-hidden="true"><path stroke-width="2" d="M3 5v14M7 5v14M17 5v14"/><path stroke-width="4" d="M11.5 5v14"/><path stroke-width="1" d="M14.5 5v14M21 5v14"/></svg>',()=>{closePad();scanBtn.click()});
+icons.append(scanIcon);scanBtn.style.display='none';
+const COLS=['minmax(0,1fr)','58px','52px','24px','68px'],FIELD=['name','qty','rate','gst','disc'];
+const widen=i=>{const c=[...COLS];if(i===1||i===2){c[i]='80px';c[4]='60px'}$('s3').style.setProperty('--cols',c.join(' '))};
+const clearCell=()=>{if(cell)cell.style.paddingRight='';icons.remove();widen(-1)};
+grid.addEventListener('focusin',e=>{
+  if(!e.target.dataset.f)return;
+  if(e.target!==cell){closePad();if(cell)cell.style.paddingRight=''}
+  cell=e.target;const line=cell.closest('.gl'),row=line.parentNode;if(padHost.parentNode!==row)row.append(padHost);
+  widen(FIELD.indexOf(cell.dataset.f));line.style.position='relative';line.append(icons);const isItem=cell.dataset.f==='name',w=isItem?85:57;scanIcon.style.display=isItem?'':'none';cell.style.paddingRight=(w+1)+'px';if(isItem&&sugg.isConnected)sugg.style.width=cell.offsetWidth+'px';
+  icons.style.left=(cell.offsetLeft+cell.offsetWidth-w)+'px';icons.style.top=cell.offsetTop+'px';icons.style.height=cell.offsetHeight+'px';
+});
+grid.addEventListener('focusout',()=>setTimeout(()=>{if(!pad&&!grid.contains(document.activeElement))clearCell()},200));
+const shut=closePad;closePad=()=>{shut();padInput.hidden=true};
+const fillOther=fill;
+fill=(el,said)=>{
+  if(!el.dataset?.f||!grid.contains(el))return fillOther(el,said);
+  if(el.dataset.f==='name'){
+    const stock=parseItems(cfg.items),name=bestName(said.trim(),stock.map(x=>x.name));
+    if(name)return el.closest('.gl').parentNode.pick(stock.findIndex(x=>x.name===name));
+    go(el);el.value=said.trim();el.oninput();return say('Choose the item from the list');
+  }
+  const v=spokenNumber(said.trim());
+  if(!v)return say('Not matched: "'+said+'". Please speak again or type it.');
+  el.value=v;el.oninput();say('');go(el);el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+};
+
+// Voucher screen laid out like TallyPrime "Accounting Voucher Creation"
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
+const relabel=(label,text)=>{const t=[...label.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());if(t)t.textContent=text};
+const sheet=el('div');sheet.id='tsheet';$('s3').prepend(sheet);
+const bar1=el('div','tbar'),company=el('b'),close=button('✕',()=>reset());bar1.append(el('span','','Accounting Voucher Creation'),company,close);
+const tsTop=el('div','ttop'),tsTag=el('b','ttag'),noLabel=$('vno').closest('label'),dateBox=el('div','tdate'),dateShow=el('div'),dateLabel=$('date').closest('label');
+relabel(noLabel,'No.');noLabel.className='tno';relabel(dateLabel,'');dateLabel.hidden=true;dateBox.append(dateShow,dateLabel);tsTop.append(tsTag,noLabel,dateBox);
+const partyLabel=$('party').closest('label'),partyDrop=partyLabel.nextElementSibling;relabel(partyLabel,'Party A/c name:');partyLabel.className='tline';
+const partyBal=el('i','tbal'),ledLine=el('div','tline'),ledName=el('span','tled'),ledBal=el('i','tbal'),ledLabel=el('span');ledLine.append(ledLabel,ledName);
+const lines=el('div','tlines'),taxes=el('div','ttax');
+const foot=el('div','tfoot'),narr=el('label','tline'),narrBox=el('input');narr.append('Narration:',narrBox);foot.append(narr,$('total'));
+head.innerHTML='<span>Name of Item</span><span>Quantity</span><span>Rate</span><span>per</span><span>Amount</span>';
+lines.append(grid,nextLine,taxes,$('freight').closest('.two'));
+sheet.append(bar1,tsTop,$('bill'),partyLabel,partyDrop,$('stbox'),partyBal,ledLine,ledBal,head,lines,foot);
+gridCard.classList.add('tact');$('s2').style.display='none';
+narrBox.oninput=()=>transcript=narrBox.value;
+const LEDGER_OF={'Sales':['sales','Sales ledger'],'Sales Order':['sales','Sales ledger'],'Purchase':['purchase','Purchase ledger'],'Purchase Order':['purchase','Purchase ledger'],'Credit Note':['salesRet','Sales ledger'],'Debit Note':['purRet','Purchase ledger']};
+async function balance(name,out){
+  out.textContent='Current balance:';out.dataset.of=name;
+  if(!name||name.includes('"'))return;
+  try{
+    const e=(await query('Ledger','NAME,CLOSINGBALANCE','','','',`$Name = "${name}"`)).find(x=>x.getAttribute('NAME')===name);
+    const v=e?parseFloat(val(e,'CLOSINGBALANCE')):NaN;
+    if(out.dataset.of===name&&!isNaN(v))out.textContent=`Current balance: ${Math.abs(v).toFixed(2)} ${v<0?'Dr':v>0?'Cr':''}`;
+  }catch(e){}
+}
+const showDate=()=>{
+  const [y,m,d]=$('date').value.split('-').map(Number),t=new Date(y,m-1,d);
+  dateShow.innerHTML='';if(!y)return dateShow.append(el('b','','Date'));
+  dateShow.append(el('b','',`${d}-${t.toLocaleString('en-GB',{month:'short'}).slice(0,3)}-${String(y).slice(2)}`),el('div','',t.toLocaleDateString('en-GB',{weekday:'long'})));
+};
+dateShow.onclick=()=>{dateShow.hidden=true;dateLabel.hidden=false;dateLabel.querySelector('input:not(#date)').focus()};
+dateLabel.addEventListener('focusout',()=>setTimeout(()=>{if(!dateLabel.contains(document.activeElement)){dateLabel.hidden=true;dateShow.hidden=false;showDate()}},200));
+function taxLines(){
+  taxes.innerHTML='';roundLine.innerHTML='';const items=S.items.filter(used);if(!items.length)return;
+  const c=compute({...draft(),items},cfg);
+  for(const [name,v] of Object.entries(c.taxes||{})){const l=el('div');l.append(el('i','',name||'GST'),el('span','',num(v).toFixed(2)));taxes.append(l)}
+  if(c.noGst.length)taxes.append(el('div','nogst','No GST rate in Tally, no tax added: '+c.noGst.join(', ')));
+  if(c.round)roundLine.append(el('i','','Round Off'),el('span','',(c.round>0?'+':'')+c.round.toFixed(2)));
+  $('total').textContent=c.total.toFixed(2);
+}
+// Exp on bill
+const expTop=el('div'),expLow=el('div'),expAdd=button('+ Exp on bill',()=>{(S.exp=S.exp||[]).push({ledger:'',amount:'',withGst:true,gst:''});drawExp()},'sec');
+expAdd.type='button';taxes.before(expTop);const roundLine=el('div');roundLine.id='roundline';roundLine.style.cssText='display:flex;justify-content:space-between;padding:2px 4px';taxes.after(expLow,roundLine,expAdd);
+function drawExp(){
+  expTop.innerHTML=expLow.innerHTML='';
+  const names=(cfg.ledgers||[]).map(l=>l[0]);if(cfg.freightLedger&&!names.includes(cfg.freightLedger))names.unshift(cfg.freightLedger);
+  for(const e of S.exp||[]){
+    const row=el('div');row.className='exprow';row.e=e;row.style.cssText='display:flex;gap:4px;align-items:center;padding:3px 4px;border-bottom:1px solid #ccc';
+    const led=el('select'),amt=el('input'),mode=el('button','',e.withGst?'With GST':'Without GST'),pct=el('input'),del=el('button','','✕');
+    for(const n of ['',...new Set(e.ledger?[e.ledger,...names]:names)]){const o=el('option','',n||'Exp ledger');o.value=n;led.append(o)}
+    led.value=e.ledger;led.style.cssText='flex:1;min-width:0;width:auto;margin:0;padding:4px;font-size:13px';
+    for(const [i,w,ph,k] of [[amt,70,'Amount','amount'],[pct,44,'Auto %','gst']]){i.type='number';i.step='any';i.inputMode='decimal';i.placeholder=ph==='Amount'?ph:'Auto';i.setAttribute('aria-label',ph);i.value=e[k]??'';i.style.cssText=`width:${w}px;flex:none;text-align:right`;i.oninput=()=>{e[k]=i.value;showTotal()}}
+    for(const b of [mode,del]){b.type='button';b.style.cssText='width:auto;flex:none;min-height:0;margin:0;padding:4px 6px;font-size:11px'}
+    pct.style.visibility=e.withGst?'':'hidden';
+    let touched=false;led.onpointerdown=()=>touched=true;
+    led.onchange=()=>{e.ledger=led.value;showTotal();if(touched&&led.value)go(e.withGst?pct:amt)};
+    mode.onclick=()=>{e.withGst=!e.withGst;drawExp()};
+    del.onclick=()=>{S.exp.splice(S.exp.indexOf(e),1);drawExp()};
+    row.append(led,mode,pct,amt,del);(e.withGst?expTop:expLow).append(row);
+  }
+  showTotal();
+}
+const listItems=list;list=function(){listItems();drawExp()};
+function fillSheet(){
+  const [key,label]=LEDGER_OF[S.type]||['sales','Sales ledger'];
+  company.textContent=cfg.company;tsTag.textContent=S.type;ledLabel.textContent=label+' :';ledName.textContent=cfg[key]||'Tap to choose';
+  ledName.onclick=()=>{cfg[key]='';missing([key])};
+  narrBox.value=transcript;showDate();balance(parseParties(cfg.parties)[num($('party').value)]?.name||'',partyBal);balance(cfg[key]||'',ledBal);
+  const two=$('freight').closest('.two');two.hidden=true;
+}
+$('party').addEventListener('change',fillSheet);
+const showTally=show;show=n=>{showTally(n);if(n===2||n===3){fillSheet();showTotal()}};
+const tcss=el('style');tcss.textContent=`
+#tsheet{margin:0 -10px 8px;background:#f3ffe9;color:#000;font-size:13px;border:1px solid #8ac0e6}
+#tsheet label{color:#000;font-size:13px;font-weight:400}#tsheet input{background:transparent;color:#000;border:0;border-radius:0;margin:0;padding:3px 4px;font-size:13px}
+#tsheet input:focus{background:#ffe6b0;outline:1px solid #1c8ad1}
+.tbar{display:flex;gap:6px;align-items:center;background:#8ac0e6;padding:2px 5px;font-size:11px;font-weight:700}.tbar b{flex:1;text-align:center;overflow:hidden;white-space:nowrap}.tbar button{width:auto;min-height:0;margin:0;padding:0 4px;background:none;color:#000}
+.ttop{display:flex;gap:6px;padding:6px 4px 0;align-items:flex-start}.ttag{background:#2a67b1;color:#fff;padding:1px 10px;min-width:74px;text-align:center}#tsheet .tno{display:flex;align-items:center;gap:4px}.tno input{width:80px!important}.tno button{display:none}
+.tdate{margin-left:auto;text-align:right;min-width:90px}.tdate button{display:none}.tdate input{padding:3px!important;width:90px!important;text-align:right}.tdate span{margin:0!important}
+#tsheet .tline{display:flex;gap:6px;align-items:center;padding:1px 4px;margin:0}.tline>span:not(.tled),.tline>input{flex:1}.tled{font-weight:700;cursor:pointer}.tbal{display:block;color:#777;font-size:12px;padding:0 4px}
+#tsheet #bill{padding:0 4px}#tsheet #bill input{border-bottom:1px solid #ccc}
+#tsheet .gh{color:#000;font-size:12px;border-top:2px solid #bbb;border-bottom:1px solid #bbb;padding:3px 4px;margin-top:4px}
+#tsheet .gh span:nth-child(2),#tsheet .gh span:nth-child(3),#tsheet .gh span:nth-child(5){text-align:right}
+.tlines{min-height:42vh;padding:0 4px}#tsheet .gl>div{border:0}#tsheet .gl input{font-weight:700;border-radius:0}#tsheet .gl input[data-f=qty],#tsheet .gl input[data-f=rate]{text-align:right}
+#tsheet .gl input:focus{background:#ffe6b0!important;outline:1px solid #1c8ad1!important}#tsheet .gl small{font-weight:700;font-size:13px}
+#tsheet .gl input[data-f=gst],#tsheet .gl input[data-f=disc]{display:none}#tsheet .ng input[data-f=gst],#tsheet .nd input[data-f=disc]{display:block;grid-row:2}
+#tsheet .ng input[data-f=gst]{grid-column:2}#tsheet .nd input[data-f=disc]{grid-column:3}
+#tsheet .gl input[data-f=gst]::placeholder{color:#b42318}
+#tsheet .sg{background:#fff;border:0}#tsheet .sg button{color:#000}
+.ttax div{display:flex;justify-content:space-between;padding:2px 0 2px 12px;font-weight:700}
+#tsheet .two{padding-top:6px}
+.tfoot{display:flex;align-items:flex-end;gap:8px;padding:8px 4px}#tsheet .tfoot .tline{flex:1;padding:0}#tsheet #total{margin:0;min-width:110px;text-align:right;font-size:14px;color:#000;border-top:1px solid #bbb;border-bottom:3px double #bbb;padding:2px 0}
+.tact{background:none!important;border:0!important;padding:0!important}`;
+document.head.append(tcss);
+tcss.textContent+=`
+#tsheet .tline button{top:0!important;bottom:0!important;width:30px!important;visibility:hidden}#tsheet .tline:focus-within button{visibility:visible}
+#tsheet .tline>span.tledlabel{flex:none}#tsheet .tno input{border:1px solid #1c8ad1;height:20px}`;
+ledLabel.className='tledlabel';
+// an item without GST in Tally shows its GST box only while you are on that row
+grid.addEventListener('focusout',e=>{const row=e.target.closest('.gl')?.parentNode;if(!row)return;setTimeout(()=>{const g=row.querySelector('[data-f=gst]');if(!row.contains(document.activeElement)&&g.value!==''&&!(cfg.myGst||{})[row.querySelector('[data-f=name]').value])row.classList.remove('ng')},250)});
+grid.addEventListener('focusin',e=>{const row=e.target.closest('.gl')?.parentNode,name=row?.querySelector('[data-f=name]').value;const m=parseItems(cfg.items).find(x=>x.name===name);if(m&&String(m.gst??'')==='')row.classList.add('ng')});
+// Voucher screen like TallyPrime: full screen, same colours in light and dark mode
+tcss.textContent+=`
+#tsheet{--ink:#000;--mut:#666;--line:#bbb;--bg:#fff;--card:#f3ffe9;--pri:#1c8ad1;color:#000;color-scheme:light;display:flex;flex-direction:column;min-height:calc(100vh - 130px);margin:0 0 6px}
+.tbar{font-size:12px;padding:3px 6px}
+.ttag{min-width:90px}
+#tsheet .tno input{background:#ffe6b0;width:100px!important;height:22px}
+.tdate b{font-size:13px}
+.tbal{font-style:italic;font-size:11px}
+#tsheet .gh{font-size:12px;border-top:2px solid #bbb;margin-top:6px}
+.tlines{flex:1;min-height:30vh}
+.tfoot{margin-top:auto}
+#tsheet #total{min-height:20px}
+body.vch{padding-bottom:0;background:#f3ffe9;color:#000}
+body.vch header,body.vch nav,body.vch #tstat{display:none}
+body.vch main{max-width:none;padding:env(safe-area-inset-top,0px) 0 calc(8px + env(safe-area-inset-bottom,0px))}
+body.vch #tsheet{border:0}
+body.vch #msg:not(:empty){background:#fff;color:#000;margin:4px}
+body.vch #s3 .card{margin:0}
+body.vch #s3>.card>button{width:calc(100% - 12px);margin:3px 6px;border-radius:4px;min-height:42px}
+body.vch #s3>.card>button.ok{background:#2a67b1;color:#fff}
+body.vch #s3>.card>button.sec{color:#000;border-color:#8ac0e6}`;
+const s3=$('s3'),fullScreen=()=>document.body.classList.toggle('vch',!s3.hidden);
+new MutationObserver(fullScreen).observe(s3,{attributes:true,attributeFilter:['hidden']});fullScreen();
+widen(-1); // set the five columns before the first cell is touched
+tcss.textContent+=`
+.tbar b{text-overflow:ellipsis}
+body.vch #s3 .card>.back{display:none}`;
+// Own colour theme: one colour per voucher type, white sheet
+tcss.textContent+=`
+body[data-type=Purchase]{--pri:#5b3fb5}
+#tsheet{--pri:inherit;--card:#fff;background:#fff}
+body.vch,body.vch #tsheet{background:#fff}
+.tbar{background:var(--pri);color:#fff}#tsheet .tbar button{color:#fff}
+.ttag{background:var(--pri);border-radius:99px}
+#tsheet .tno input{background:#f1f3f5;border-color:var(--pri)}
+.tdate b{color:var(--pri)}
+#tsheet .gh{background:#f1f3f5;border-color:var(--pri);color:var(--pri)}
+#tsheet input:focus,#tsheet .gl input:focus{background:color-mix(in srgb,var(--pri) 14%,#fff)!important;outline-color:var(--pri)!important;color:#111!important}
+#tsheet #total{color:var(--pri);border-color:var(--pri)}
+body.vch #s3>.card>button.ok{background:var(--pri)}
+body.vch #s3>.card>button.sec{border-color:var(--pri);color:var(--pri)}`;
+// Own heading and labels
+const ownHead=fillSheet;fillSheet=()=>{ownHead();bar1.firstChild.textContent='New '+S.type.replace('Sales','Sale')};
+relabel(partyLabel,'Party');
+
+// Receipt, Payment, Contra and Journal on the same voucher sheet (same inputs, only rearranged)
+sheet.classList.add('ts');
+const vsheets={};
+function makeSheet(secId,typeId,dateId){
+  const sec=$(secId),box=el('div','ts'),bar=el('div','tbar'),title=el('span'),comp=el('b'),top=el('div','ttop'),dbox=el('div','tdate'),dshow=el('div'),dlabel=$(dateId).closest('label'),type=$(typeId),typeLabel=type.closest('label');
+  bar.append(title,comp,button('✕',()=>reset()));type.className='ttag';relabel(dlabel,'');dlabel.hidden=true;dbox.append(dshow,dlabel);top.append(type,dbox);
+  typeLabel.remove();sec.querySelector('h2').remove();box.append(bar,top);sec.prepend(box);sec.classList.add('tact');
+  const date=()=>{
+    const [y,m,d]=$(dateId).value.split('-').map(Number),t=new Date(y,m-1,d);
+    dshow.innerHTML='';if(!y)return dshow.append(el('b','','Date'));
+    dshow.append(el('b','',`${d}-${t.toLocaleString('en-GB',{month:'short'}).slice(0,3)}-${String(y).slice(2)}`),el('div','',t.toLocaleDateString('en-GB',{weekday:'long'})));
+  };
+  dshow.onclick=()=>{dshow.hidden=true;dlabel.hidden=false;dlabel.querySelector('input:not([type=text][id])').focus()};
+  dlabel.addEventListener('focusout',()=>setTimeout(()=>{if(!dlabel.contains(document.activeElement)){dlabel.hidden=true;dshow.hidden=false;date()}},200));
+  return vsheets[secId]={box,type,head(){title.textContent='New '+type.value;comp.textContent=cfg.company;document.body.dataset.type=type.value;date()}};
+}
+const line=(label,text,cls)=>{relabel(label,text);label.className='tline '+(cls||'');return label};
+const tableHead=(...cols)=>{const h=el('div','vrow vhead');cols.forEach(c=>h.append(el('span','',c)));return h};
+const footer=noteLabel=>{const f=el('div','tfoot'),tot=el('div','ttot');f.append(line(noteLabel,'Note'),tot);return[f,tot]};
+const amountText=id=>{const v=num($(id).value);return v>0?v.toFixed(2):''};
+
+// Receipt / Payment
+const mv=makeSheet('money','mtype','mdate');
+const acLine=el('div','tline'),acName=el('span','tled'),acBal=el('i','tbal'),mBal=el('i','tbal');
+const modeSel=$('mmode'),modeLabel=modeSel.closest('label');acLine.append(el('span','tledlabel','Account:'),modeSel,acName);modeLabel.remove();
+const pLabel=$('mparty').closest('label'),pDrop=pLabel.nextElementSibling;line(pLabel,'');
+const amtLabel=line($('mamt').closest('label'),''),mRow=el('div','vrow');$('mamt').placeholder='0.00';mRow.append(pLabel,amtLabel);
+const mBody=el('div','tlines');mBody.append(mRow,pDrop,mBal,line($('mref').closest('label'),'Against bill no.'));
+const [mFoot,mTot]=footer($('mnote').closest('label'));
+mv.box.append(acLine,acBal,tableHead('Particulars','Amount'),mBody,mFoot);
+const fillMoney=()=>{
+  mv.head();const key=$('mmode').value==='Bank'?'bank':'cash';
+  acName.textContent=cfg[key]||'Tap to choose';
+  acName.onclick=()=>{if(!(cfg.ledgers||[]).length)return say('Connect to Tally first to load ledgers');const i=document.createElement('input');pick(i,()=>{setCfg(key,i.value);store('cfg',cfg);fillMoney()})};
+  balance(cfg[key]||'',acBal);balance(parseParties(cfg.parties)[num($('mparty').value)]?.name||'',mBal);mTot.textContent=amountText('mamt');
+};
+
+// Contra / Journal
+const jvs=makeSheet('jv','jtype','jdate'),jBody=el('div','tlines');
+const ledgerRow=(side,id,amount)=>{
+  const label=$(id).closest('label'),choose=label.nextElementSibling,row=el('div','vrow jrow'),bal=el('i','tbal');
+  line(label,'');$(id).placeholder=side==='Dr'?'Debit ledger':'Credit ledger';choose.textContent='Choose from Tally';choose.classList.add('vpick');
+  row.append(el('b','',side),label,amount);jBody.append(row,choose,bal);return bal;
+};
+const jAmt=line($('jamt').closest('label'),''),crAmt=el('span','vamt');$('jamt').placeholder='0.00';
+const drBal=ledgerRow('Dr','jdr',jAmt),crBal=ledgerRow('Cr','jcr',crAmt);
+const [jFoot,jTot]=footer($('jnote').closest('label'));
+jvs.box.append(tableHead('Particulars','Amount'),jBody,jFoot);
+const fillJournal=()=>{jvs.head();balance($('jdr').value,drBal);balance($('jcr').value,crBal);jTot.textContent=crAmt.textContent=amountText('jamt')};
+
+for(const id of ['mtype','mmode','mparty'])$(id).addEventListener('change',fillMoney);
+for(const id of ['mamt','mdate'])$(id).addEventListener('input',()=>{mTot.textContent=amountText('mamt')});
+$('jtype').addEventListener('change',fillJournal);
+for(const id of ['jdr','jcr'])$(id).addEventListener('change',fillJournal);
+$('jamt').addEventListener('input',()=>{jTot.textContent=crAmt.textContent=amountText('jamt')});
+
+// full screen for every voucher
+const vchScreens=[s3,$('money'),$('jv')];
+const allFull=()=>{
+  const on=vchScreens.some(x=>!x.hidden);document.body.classList.toggle('vch',on);
+  if(!$('money').hidden)fillMoney();else if(!$('jv').hidden)fillJournal();else if(!on)document.body.dataset.type=S.type;
+};
+const vwatch=new MutationObserver(allFull);vchScreens.forEach(x=>vwatch.observe(x,{attributes:true,attributeFilter:['hidden']}));
+
+tcss.textContent=tcss.textContent.replaceAll('#tsheet',':is(#tsheet,.ts)').replaceAll('body.vch #s3','body.vch :is(#s3,#money,#jv)')+`
+body[data-type=Receipt]{--pri:#0b7285}body[data-type=Payment]{--pri:#b0413e}body[data-type=Contra]{--pri:#5f6b1f}body[data-type=Journal]{--pri:#46505c}
+body.vch :is(#money,#jv){margin:0;padding:0;border:0}
+body.vch :is(#money,#jv)>button{width:calc(100% - 12px);margin:3px 6px;border-radius:4px;min-height:42px}
+body.vch #mpost,body.vch #jsave{background:var(--pri);color:#fff}
+body.vch #msave{background:#fff;color:var(--pri);border:1px solid var(--pri)}
+.ts select.ttag{width:auto;margin:0;border:0;color:#fff!important;background:var(--pri)!important;font-weight:700;padding:5px 12px}
+.ts select.ttag option{color:#000;background:#fff}
+#mmode{width:auto;margin:0;flex:none;font-weight:700}
+.vrow{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:4px;align-items:center;padding:2px 4px;border-bottom:1px solid #ddd}
+.vrow.jrow{grid-template-columns:24px minmax(0,1fr) 110px}
+.vrow.vhead{margin:8px 6px 0;padding:6px 4px;font-size:12px;font-weight:700;color:var(--pri);background:#f1f3f5;border-top:2px solid var(--pri)}
+.vhead span:last-child,.vamt,.vrow input[type=number]{text-align:right}
+.vrow.jrow.vrow{border-bottom:0}.vamt{font-weight:700;padding-right:4px}
+.ts .vrow .tline{padding:0;min-width:0}.ts .vrow input{font-weight:700}
+.ts .vrow .tline:not(:focus-within) input{padding-right:4px!important}
+.ts .vpick{display:block;width:auto;min-height:0;margin:0 0 0 28px;padding:2px 8px;border:0;background:none;color:var(--pri);font-size:11px;text-decoration:underline}
+.ts .ttot{min-width:110px;min-height:20px;text-align:right;font-weight:700;font-size:22px;color:var(--pri);border-bottom:3px double var(--pri)}`;
+tcss.textContent+=`
+:is(#tsheet,.ts) select#mmode{width:auto;margin:0;padding:2px 4px;border:1px solid var(--line);border-radius:6px;font-size:13px}
+:is(#tsheet,.ts) input#mref{border-bottom:1px solid #ccc}
+.vrow{grid-template-columns:minmax(0,1fr) 140px}.vrow.jrow{grid-template-columns:24px minmax(0,1fr) 130px}
+.ts .vrow input[type=number]{-moz-appearance:textfield;appearance:textfield}.ts .vrow input::-webkit-inner-spin-button{display:none}`;
+$('mref').placeholder='optional';
+allFull();
+
+// Keyboard: Enter / → next field, Backspace previous field, function keys open any voucher
+const SHORTCUTS=[['F8','Sales','Sale'],['F9','Purchase','Purchase'],['F6','Receipt','Receipt'],['F5','Payment','Payment'],['F4','Contra','Contra'],['F7','Journal','Journal'],
+  ['Alt+F5','Debit Note','Debit Note'],['Alt+F6','Credit Note','Credit Note'],['Ctrl+F8','Sales Order','Sales Order'],['Ctrl+F9','Purchase Order','Purchase Order']];
+const screenNow=()=>vchScreens.find(x=>!x.hidden);
+const fieldsOf=s=>[...s.querySelectorAll('input,select')].filter(x=>x.offsetParent&&!x.readOnly&&x.type!=='checkbox'&&!blankCell(x));
+function openVoucher(t,keyboard){
+  if(busy||!$('modal').hidden)return;
+  $('picker').hidden=true;$('lview').hidden=true;drawer(false);closePad();document.activeElement?.blur?.();
+  let first;
+  if(TYPES.includes(t)){
+    if(step===5)reset();if(S.type!==t)transcript='';choose(t);list();first=$('fparty');
+  }else if(t==='Receipt'||t==='Payment'){
+    if($('money').hidden)money();$('mtype').value=t;$('mtype').dispatchEvent(new Event('change'));first=$('fmparty');
+  }else{
+    if($('jv').hidden)journal();$('jtype').value=t;$('jtype').dispatchEvent(new Event('change'));first=$('jdr');
+  }
+  if(keyboard)setTimeout(()=>go(first),30);
+}
+const strips=[sheet,mv.box,jvs.box].map(box=>{
+  const strip=el('div','vkeys');
+  for(const [key,type,name] of SHORTCUTS){const b=button('',()=>openVoucher(type));b.type='button';b.tabIndex=-1;b.dataset.v=type;b.append(el('small','',key),name);strip.append(b)}
+  box.querySelector('.tbar').after(strip);return strip;
+});
+const markStrip=()=>strips.forEach(s=>[...s.children].forEach(b=>{const on=b.dataset.v===document.body.dataset.type;b.classList.toggle('on',on);if(on&&s.offsetParent)s.scrollLeft=b.offsetLeft-s.clientWidth/2+b.offsetWidth/2}));
+new MutationObserver(markStrip).observe(document.body,{attributes:true,attributeFilter:['data-type','class']});
+for(const b of document.querySelectorAll('#drawer [data-go]')){
+  const id={navmoney:'F6 / F5',navjv:'F4 / F7'}[b.dataset.go]||SHORTCUTS.find(x=>x[1]===b.dataset.go)?.[0];
+  if(id){const k=el('small','',id);k.style.cssText='float:right;opacity:.6';b.append(k)}
+}
+
+let arrived=null,tapped=false;
+document.addEventListener('pointerdown',()=>{tapped=true;arrived=null},true);
+document.addEventListener('focusin',e=>{arrived=tapped?null:e.target;tapped=false},true);
+document.addEventListener('input',()=>{arrived=null},true);
+function moveFrom(cur,d){
+  const s=screenNow();if(!s)return;
+  const a=fieldsOf(s),i=a.indexOf(cur);
+  if(i<0){if(d<0&&a.length)go(a[a.length-1]);return} // from a button: back to the last field
+  const next=a[i+d];
+  if(next)return go(next);
+  if(d>0)(s===s3?postNow:s===$('money')?$('mpost'):$('jsave')).focus();
+}
+window.addEventListener('keydown',e=>{
+  const key=(e.ctrlKey?'Ctrl+':'')+(e.altKey?'Alt+':'')+e.key,hit=SHORTCUTS.find(x=>x[0]===key);
+  if(hit){e.preventDefault();e.stopPropagation();return openVoucher(hit[1],true)}
+  if(!$('modal').hidden||!$('picker').hidden||!$('lview').hidden||e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
+  const s=screenNow(),t=e.target;if(!s)return;
+  if(e.repeat&&e.key==='Enter'){e.preventDefault();e.stopPropagation();return} // a held key moves only once
+  if(e.key==='F2'){e.preventDefault();s.querySelector('.tdate>div:first-child')?.click();return}
+  if(!s.contains(t))return;
+  const field=t.matches('input,select'),stop=()=>{e.preventDefault();e.stopPropagation()};
+  if(e.key==='Backspace'){
+    const start=field&&t.tagName==='INPUT'?t.selectionStart:null;
+    if(!field||t.tagName==='SELECT'||t.value===''||arrived===t||(start===0&&t.selectionEnd===0)){stop();moveFrom(t,-1)}
+    return;
+  }
+  const arrow=e.key==='ArrowRight';
+  if(!field||(e.key!=='Enter'&&!arrow)){if(e.key.startsWith('Arrow')||e.key==='Delete')arrived=null;return}
+  if(arrow&&t.tagName==='INPUT'&&arrived!==t&&t.selectionStart!==null&&!(t.selectionStart===t.value.length&&t.selectionEnd===t.value.length))return;
+  const hl=listOf(t)?.querySelector('button.hl');
+  if(hl){stop();hl.click();if(!t.closest('.gl'))moveFrom(t,1);return} // the highlighted name
+  if(t.closest('.gl')){
+    if(t.dataset.f==='name'&&!t.value.trim()){stop();return goExp()} // items finished
+    if(arrow){stop();t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))}
+    return; // the item grid has its own Enter rules
+  }
+  stop();
+  if(t.closest('.exprow'))return nextExp(t);
+  if(t.id==='fparty'||t.id==='fmparty'){
+    const sel=$(t.id==='fparty'?'party':'mparty');
+    if(!sel.value&&t.value.trim()){
+      const first=(t.id==='fparty'?partyDrop:pDrop).querySelector('button');
+      if(!first)return say('No party found');
+      first.click();
+    }
+  }
+  moveFrom(t,1);
+},true);
+
+tcss.textContent+=`
+.vkeys{display:flex;gap:4px;overflow-x:auto;padding:4px;border-bottom:1px solid #ddd;scrollbar-width:none;flex:none}
+.ts .vkeys button,:is(#tsheet,.ts) .vkeys button{flex:none;width:auto;min-height:0;margin:0;padding:3px 9px;border:1px solid #ccc;border-radius:8px;background:#fff;color:#222;font-size:12px;line-height:1.2}
+.vkeys small{display:block;font-size:9px;font-weight:400;color:#777}
+:is(#tsheet,.ts) .vkeys button.on{border-color:var(--pri);color:var(--pri);background:#f1f3f5}
+body.vch button:focus-visible{outline:3px solid #111}`;
+markStrip();
+
+// Cursor in order: items -> Exp on bill -> narration
+function goExp(){
+  if(!(S.exp||[]).length){S.exp=[{ledger:'',amount:'',withGst:true,gst:''}];drawExp()}
+  go(document.querySelector('.exprow select'));
+}
+function nextExp(t){
+  const row=t.closest('.exprow'),e=row.e,sel=row.querySelector('select'),[pct,amt]=row.querySelectorAll('input');
+  if(!e.ledger&&!String(e.amount??'')){S.exp.splice(S.exp.indexOf(e),1);drawExp();return go(narrBox)}
+  if(t===sel)return go(e.withGst?pct:amt);
+  if(t===pct)return go(amt);
+  if(!e.ledger){say('Choose the expense ledger');return go(sel)}
+  const rows=[...document.querySelectorAll('.exprow')],next=rows[rows.indexOf(row)+1];
+  if(next)return go(next.querySelector('select'));
+  const fresh={ledger:'',amount:'',withGst:true,gst:''};S.exp.push(fresh);drawExp();
+  go([...document.querySelectorAll('.exprow')].find(r=>r.e===fresh).querySelector('select'));
+}
+
+// Press and hold a name to see its master details (view only)
+const mview=el('div');mview.id='mview';mview.hidden=true;
+mview.style.cssText='position:fixed;inset:0;z-index:20;background:var(--bg);color:var(--ink);overflow:auto;padding:16px';document.body.append(mview);
+async function showMaster(type,name){
+  if(!name)return;document.activeElement?.blur?.();
+  const info=el('div'),note=el('p','','Loading from Tally...'),close=button('Close',()=>mview.hidden=true,'sec');
+  mview.innerHTML='';mview.append(el('small','',(type==='StockItem'?'Item':type)+' (view only)'),el('h2','',name),info,note,close);mview.hidden=false;mview.dataset.of=type+name;
+  const line=(k,v,group)=>{if(!v)return;const d=el('div');d.style.cssText='display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)';
+    const x=el('b','',v);d.append(el('span','',k),x);if(group&&!/primary/i.test(v)){x.style.textDecoration='underline';d.onclick=()=>showMaster(group,v)}info.append(d)};
+  const up=type==='StockItem'?'StockGroup':'Group';
+  const saved=()=>{
+    if(type==='Ledger')line('Under',(cfg.ledgers||[]).find(l=>l[0]===name)?.[1],up);
+    if(type==='Group')line('Under',(cfg.groups||[]).find(g=>g[0]===name)?.[1],up);
+    if(type==='StockItem'){const i=parseItems(cfg.items).find(x=>x.name===name);if(i){line('Unit',i.unit);line('GST %',i.gst);line('HSN',i.hsn)}}
+  };
+  try{
+    if(name.includes('"'))throw 0;
+    const f={Ledger:'NAME,PARENT,OPENINGBALANCE,CLOSINGBALANCE,PARTYGSTIN,LEDSTATENAME,ISBILLWISEON,GSTDUTYHEAD,LEDGERMOBILE,LEDMAILINGDETAILS.*,LEDGSTREGDETAILS.*',StockItem:'NAME,PARENT,BASEUNITS,OPENINGBALANCE,CLOSINGBALANCE,GSTDETAILS.*,HSNDETAILS.*'}[type]||'NAME,PARENT';
+    const e=(await query(type,f,'','','',`$Name = "${name}"`)).find(x=>x.getAttribute('NAME')===name);
+    if(mview.dataset.of!==type+name)return;
+    if(!e)throw 0;
+    const money=v=>{const n=parseFloat(v);return isNaN(n)||!n?'':Math.abs(n).toFixed(2)+(n<0?' Dr':' Cr')};
+    line('Under',val(e,'PARENT'),up);
+    if(type==='Ledger'){line('State',val(e,'LEDSTATENAME','STATE'));line('GSTIN',val(e,'PARTYGSTIN','GSTIN'));line('Mobile',val(e,'LEDGERMOBILE'));line('Bill-wise',val(e,'ISBILLWISEON'));line('Duty head',val(e,'GSTDUTYHEAD'));line('Opening balance',money(val(e,'OPENINGBALANCE')));line('Current balance',money(val(e,'CLOSINGBALANCE')))}
+    if(type==='StockItem'){line('Unit',val(e,'BASEUNITS'));line('GST %',String(gstRate(e)));line('HSN',val(e,'HSNCODE'));line('Current stock',val(e,'CLOSINGBALANCE'))}
+    note.textContent='';
+  }catch(x){if(mview.dataset.of===type+name){info.innerHTML='';saved();note.textContent='Could not read from Tally, showing saved details.'}}
+}
+function masterAt(t){
+  const party=id=>parseParties(cfg.parties)[num($(id).value)]?.name,ledger=n=>n&&['Ledger',n];
+  let x;
+  if((x=t.closest('.gl input[data-f=name]')))return x.value.trim()&&['StockItem',x.value.trim()];
+  if((x=t.closest('.exprow')))return ledger(x.e.ledger);
+  if(t.closest('#fparty,#party'))return ledger(party('party'));
+  if(t.closest('#fmparty,#mparty'))return ledger(party('mparty'));
+  if(t.closest('.tled'))return ledger(t.textContent!=='Tap to choose'&&t.textContent);
+  if(t.closest('#roundline'))return ledger(cfg.roundLedger);
+  if((x=t.closest('.ttax>div:not(.nogst)')))return ledger(x.querySelector('i').textContent);
+  if((x=t.closest('#jdr,#jcr')))return ledger(x.tagName==='SELECT'?x.options[x.selectedIndex]?.value&&x.options[x.selectedIndex].text:x.value);
+  if((x=t.closest('#llist>h3')))return ['Group',x.dataset.name];
+  if((x=t.closest('#llist>div')))return ledger(x.textContent);
+}
+let holdT=0,holdAt=null,held=false;
+document.addEventListener('pointerdown',e=>{
+  clearTimeout(holdT);held=false;holdAt=e;const m=masterAt(e.target);
+  if(m)holdT=setTimeout(()=>{held=true;showMaster(...m)},600);
+},true);
+document.addEventListener('pointermove',e=>{if(holdAt&&Math.hypot(e.clientX-holdAt.clientX,e.clientY-holdAt.clientY)>10)clearTimeout(holdT)},true);
+for(const n of ['pointerup','pointercancel','scroll'])document.addEventListener(n,()=>clearTimeout(holdT),true);
+// after a long press, the lift of the finger must not open a list or keyboard
+for(const n of ['touchend','click','contextmenu'])document.addEventListener(n,e=>{if(held&&!mview.contains(e.target)){e.preventDefault();e.stopPropagation();if(n==='click')held=false}},{capture:true,passive:false});
+const backM=window.goBack;window.goBack=()=>{if(!mview.hidden)mview.hidden=true;else backM()};
+
+// Party / item list: as wide as its names, ↑ ↓ to choose, Enter to take
+const partyBoxes=['fparty','fmparty'],drops=[partyDrop,pDrop];drops.forEach(d=>d.classList.add('pdrop'));
+function listOf(t){
+  const i=partyBoxes.indexOf(t.id);if(i>=0)return drops[i];
+  return t.dataset?.f==='name'&&sugg.isConnected&&sugg.previousSibling===t.parentNode?sugg:null;
+}
+function mark(list,i){
+  const a=[...list.querySelectorAll('button')];a.forEach(b=>b.classList.remove('hl'));
+  if(!a.length)return;const b=a[(i+a.length)%a.length];b.classList.add('hl');b.scrollIntoView?.({block:'nearest'});
+}
+window.addEventListener('keydown',e=>{
+  if((e.key!=='ArrowDown'&&e.key!=='ArrowUp')||e.ctrlKey||e.altKey)return;
+  const t=e.target,isName=t.dataset?.f==='name';if(!partyBoxes.includes(t.id)&&!isName)return;
+  e.preventDefault();
+  if(!listOf(t)?.querySelector('button'))t.onfocus?.(); // closed list: open it again
+  const list=listOf(t);if(!list)return;
+  const a=[...list.querySelectorAll('button')],i=a.findIndex(b=>b.classList.contains('hl'));
+  mark(list,e.key==='ArrowDown'?i+1:(i<0?a.length-1:i-1));
+},true);
+// while typing, the first match is ready for Enter
+document.addEventListener('input',e=>{const list=e.target.value?.trim()&&listOf(e.target);if(list)mark(list,0)});
+tcss.textContent+=`
+:is(#tsheet,.ts) .pdrop,:is(#tsheet,.ts) .sg{width:max-content!important;min-width:180px;max-width:calc(100% - 8px);max-height:240px;overflow:auto;background:#fff;border:1px solid var(--pri);border-radius:8px;box-shadow:0 6px 16px #0003}
+:is(#tsheet,.ts) .pdrop:empty,:is(#tsheet,.ts) .sg:empty{display:none}
+:is(#tsheet,.ts) .pdrop{margin:0 4px}
+.vrow+.pdrop{margin-top:2px!important}
+:is(#tsheet,.ts) .pdrop button,:is(#tsheet,.ts) .sg button{display:block;width:100%;min-height:0;margin:0;padding:9px 14px;border:0;border-radius:0;background:#fff;color:#111;text-align:left;font-size:13px;font-weight:500}
+:is(#tsheet,.ts) .pdrop button.hl,:is(#tsheet,.ts) .sg button.hl{background:var(--pri)!important;color:#fff!important}`;
+
+// The cursor never rests in Qty / Rate of a row that has no item yet (phone "Next" keys can jump two boxes)
+function blankCell(x){const row=x.dataset?.f&&x.dataset.f!=='name'&&x.closest('.gl');return !!row&&!row.querySelector('[data-f=name]').value.trim()}
+grid.addEventListener('focusin',e=>{
+  const t=e.target;if(!t.dataset.f)return;
+  t.enterKeyHint='enter'; // ask the phone keyboard for a real Enter, not its own "Next"
+  if(blankCell(t))go(t.closest('.gl').querySelector('[data-f=name]'));
+});
+
+
+// GST % of a stock item or stock group from Tally's own details; '' when it has none (then the group above is asked)
+function gstRate(e){
+  const day=today().replace(/-/g,''),lists=all(e,'GSTDETAILS.LIST').filter(x=>(val(x,'APPLICABLEFROM')||'0')<=day)
+    .sort((a,b)=>(val(a,'APPLICABLEFROM')||'0').localeCompare(val(b,'APPLICABLEFROM')||'0'));
+  const d=lists.pop();if(!d)return'';
+  if(/exempt|nil|non.?gst/i.test(val(d,'TAXABILITY')))return 0;
+  const state=all(d,'STATEWISEDETAILS.LIST')[0]||d,rate=head=>{
+    const r=all(state,'RATEDETAILS.LIST').find(x=>head.test(val(x,'GSTRATEDUTYHEAD')));
+    const v=r?parseFloat(val(r,'GSTRATE')):NaN;return isNaN(v)?null:v;
+  };
+  const igst=rate(/^(igst|integrated tax)$/i),cgst=rate(/^(cgst|central tax)$/i);
+  if(igst===null&&cgst===null)return'';
+  return igst??cgst*2;
+}
+tcss.textContent+=`
+:is(#tsheet,.ts) .gl input[data-f=gst]{display:none!important}
+:is(#tsheet,.ts) .ng .gl::after{content:none}
+.ttax .nogst{display:block;color:#b42318;font-size:11px}`;
+
+// Very light theme-coloured background, and live date and time in the top bar
+const light=el('style'),TINT={'':'#eef4fc',Sales:'#eef9f4',Purchase:'#f4f1fd','Debit Note':'#fdf6ec','Credit Note':'#fbf0f7',Receipt:'#edf8fa',Payment:'#fdf1f0',Contra:'#f6f8ea',Journal:'#f2f4f6'};
+light.textContent=Object.entries(TINT).map(([t,c])=>`body${t?`[data-type="${t}"]`:''}{--tint:${c}}`).join('')+
+`body.vch,body.vch #tsheet,body.vch .ts{background:var(--tint)}body.vch .ts{--card:var(--tint)}
+body.vch #money,body.vch #jv,body.vch #money>:not(button),body.vch #jv>:not(button){background-color:var(--tint)!important}
+@media(prefers-color-scheme:light){:root:not([data-theme=dark]) body{background:var(--tint);--bg:var(--tint)}}
+.clock{font-size:11px;font-weight:600;line-height:1.3;text-align:right;white-space:nowrap}header .clock{margin-left:auto;padding-right:8px;font-size:12px}
+@media print{body,body.vch{background:#fff!important}}`;
+document.head.append(light);
+const clocks=[];
+for(const bar of document.querySelectorAll('.tbar,header')){
+  const c=el('span','clock');clocks.push(c);
+  if(bar.tagName==='HEADER')$('title').after(c);else{const x=bar.querySelector('button');x?x.before(c):bar.append(c)}
+}
+const tick=()=>{const d=new Date(),a=d.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'}),b=d.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  for(const c of clocks)c.textContent=a+'  |  '+b};
+tick();setInterval(tick,1000);
+
+// Quick Bill: first screen, make any voucher by writing, scanning or speaking
+const quick=el('div'),qs=el('style');quick.id='quick';quick.hidden=true;
+qs.textContent=`#quick{position:fixed;inset:0;z-index:4;background:var(--tint);color:#111;display:flex;flex-direction:column;overflow:auto;color-scheme:light}
+#quick .qbar{display:flex;gap:8px;align-items:center;background:var(--pri);color:#fff;padding:calc(10px + env(safe-area-inset-top,0px)) 10px 10px}#quick .qbar b{flex:1}
+#quick button{width:auto;min-height:0;margin:0;padding:11px 8px;border:1px solid var(--pri);border-radius:10px;background:#fff;color:var(--pri);font-weight:700;font-size:13px}
+#quick button.on{background:var(--pri);color:#fff}#quick .qbar button{padding:4px 14px;border-color:#fff;background:none;color:#fff;border-radius:99px}
+#quick .qrow{display:flex;gap:6px;padding:8px;flex-wrap:wrap}#quick .qrow.three button,#quick .qrow.one button{flex:1}
+#quick textarea,#quick input{margin:0 8px;width:calc(100% - 16px);background:#fff;color:#111;border:1px solid var(--pri);border-radius:10px;padding:10px}
+#quick textarea{min-height:170px;flex:none;font-size:18px}#quick p{margin:6px 10px;color:#b42318}#quick .qsug{display:flex;flex-direction:column;margin:0 8px;max-height:180px;overflow:auto;flex:none}
+#quick .qsug button{text-align:left;border-radius:0}@media print{#quick{display:none!important}}`;
+const QT=[['Sales','Sale'],['Purchase','Purchase'],['Sales Order','Sale Order'],['Purchase Order','Pur. Order'],['Credit Note','Credit Note'],['Debit Note','Debit Note'],['Receipt','Receipt'],['Payment','Payment'],['Contra','Contra'],['Journal','Journal']];
+quick.innerHTML='<div class="qbar"><b>Quick Bill</b><span class="clock"></span><button type="button">Skip ›</button></div><div class="qrow"></div><textarea aria-label="Bill"></textarea><input placeholder="Search and add an item" aria-label="Add item"><div class="qsug"></div><p role="status"></p><div style="flex:1"></div><div class="qrow three"></div><div class="qrow one"></div>';
+document.head.append(qs);document.body.append(quick);
+const [qTypes,qThree,qOne]=quick.querySelectorAll('.qrow'),qText=quick.querySelector('textarea'),qItem=quick.querySelector('input'),qSug=quick.querySelector('.qsug'),qMsg=quick.querySelector('p');
+clocks.push(quick.querySelector('.clock'));tick();
+let qType='Sales',writing=false;
+const qBtn=(box,label,fn,html)=>{const b=el('button','',label);b.type='button';if(html)b.innerHTML=html+' '+label;b.onclick=fn;box.append(b);return b};
+const qLine=t=>{qText.value=(qText.value.trim()?qText.value.trim()+'\n':'')+t};
+function qPick(t){
+  qType=t;quick.style.setProperty('--pri',{Sales:'#0f7b5f','Sales Order':'#0f7b5f',Purchase:'#5b3fb5','Purchase Order':'#5b3fb5','Credit Note':'#8e3b6e','Debit Note':'#9a5800',Receipt:'#0b7285',Payment:'#b0413e',Contra:'#5f6b1f',Journal:'#46505c'}[t]);quick.style.setProperty('--tint',TINT[t.replace(' Order','')]);[...qTypes.children].forEach((b,i)=>b.classList.toggle('on',QT[i][0]===t));
+  qText.placeholder=isMoney(t)?'One entry per line:\nSharma Traders\n5000':'One entry per line:\nSharma Traders\nkeyboard 10 x 500\nfreight 100';
+  qItem.hidden=isMoney(t);qSug.innerHTML='';
+}
+for(const [t,label] of QT)qBtn(qTypes,label,()=>qPick(t));
+const qWrap=el('div');qWrap.style.cssText='display:block';qText.before(qWrap);qWrap.append(qText);
+const qWrite=()=>{closePad();writing=true;openPad(qWrap,null)};
+qBtn(qThree,'Write',qWrite,PEN);
+qBtn(qThree,'Scan',()=>{writing=false;closePad();$('scan').click()},'▥');
+qBtn(qThree,'Speak',()=>{writing=false;closePad();micTarget=null;voice(cfg.lang)},speakIcon);
+qBtn(qOne,'Clear',()=>{qText.value='';qMsg.textContent='';closePad()});
+qBtn(qOne,'Make bill',()=>qBuild(),'').classList.add('on');
+quick.querySelector('.qbar button').onclick=()=>qClose();
+function openQuick(){if(busy)return;reset();quick.hidden=false;qMsg.textContent='';qPick(qType)}
+function qClose(){closePad();writing=false;quick.hidden=true;document.body.dataset.type=S.type}
+qItem.oninput=()=>{
+  qSug.innerHTML='';if(!qItem.value.trim())return;
+  const opts=parseItems(cfg.items).map((s,i)=>({text:s.name,value:i}));
+  for(const o of wordSearch(qItem.value,opts).slice(0,20))qBtn(qSug,o.text,()=>{qLine(o.text+' 1');qItem.value='';qSug.innerHTML=''});
+};
+// written and spoken text is added line by line
+const qSpeech=window.onSpeech;
+window.onSpeech=t=>{if(quick.hidden||micTarget)return qSpeech(t);qLine(t);if(writing)setTimeout(qWrite,100)};
+const qScan=window.onScan;
+window.onScan=code=>{
+  if(quick.hidden)return qScan(code);
+  const name=(cfg.barcodes||{})[code];
+  if(!name)return qMsg.textContent='This barcode is not linked to any item. Scan it once on the voucher screen and choose the item.';
+  const lines=qText.value.split('\n').filter(Boolean),i=lines.findIndex(l=>l.startsWith(name+' ')&&/^\d+$/.test(l.slice(name.length+1)));
+  if(i<0)lines.push(name+' 1');else lines[i]=name+' '+(Number(lines[i].slice(name.length+1))+1);
+  qText.value=lines.join('\n');qMsg.textContent='';
+};
+const EXP=[[/^(bhada|bhara|freight|cartage|transport)/i,/freight|cartage|bhada|transport/i],[/^(mazdoori|mazduri|labou?r|palledari)/i,/mazdoo?ri|labou?r|palledari/i],[/^(packing)/i,/packing/i]];
+function qParse(){
+  const parties=parseParties(cfg.parties),stock=parseItems(cfg.items),out={party:-1,items:[],exp:[],amount:'',rest:[]};
+  for(const line of qText.value.split('\n').map(x=>x.trim()).filter(Boolean)){
+    let m;const e=EXP.find(x=>x[0].test(line));
+    if(e&&(m=line.match(/^\D+?\s*(\d+(?:\.\d+)?)$/))){
+      const led=(cfg.ledgers||[]).map(l=>l[0]).find(n=>e[1].test(n))||(e===EXP[0]?cfg.freightLedger:'');
+      out.exp.push({ledger:led||'',amount:m[1],withGst:true,gst:''});
+    }else if(isMoney(qType)&&(m=line.match(/^(?:rs\.?|₹)?\s*(\d+(?:\.\d+)?)$/i)))out.amount=m[1];
+    else if(!isMoney(qType)&&(m=line.match(/^(.*?\D)\s+(\d+(?:\.\d+)?)(?:\s*(?:x|×|\*|@)\s*(\d+(?:\.\d+)?))?$/i))){
+      const name=m[1].trim(),k=match(name,stock);out.items.push({heard:name,item:k<0?'':String(k),qty:m[2],rate:m[3]||'',gst:stock[k]?.gst??''});
+    }else{const i=match(line,parties);if(i>=0&&out.party<0)out.party=i;else out.rest.push(line)}
+  }
+  return out;
+}
+async function qBuild(){
+  if(!qText.value.trim())return qMsg.textContent='First write, speak or choose an item.';
+  closePad();writing=false;
+  const p=qParse(),t=qType,found=isMoney(t)?p.amount:p.items.length;
+  if(!found||p.rest.length){ // free sentence: ask the AI
+    $('cmd').value=(QT.find(x=>x[0]===t)[1])+' voucher: '+qText.value.replace(/\n/g,', ');
+    qClose();return understand();
+  }
+  quick.hidden=true;
+  if(t==='Contra'||t==='Journal'){journal();$('jtype').value=t;$('jamt').value=p.amount;$('jdate').value=today()}
+  else if(isMoney(t)){money();$('mtype').value=t;$('mparty').value=p.party<0?'':String(p.party);$('mamt').value=p.amount;$('mdate').value=today()}
+  else{
+    reset();$('date').value=today();$('party').value=p.party<0?'':String(p.party);S.type=t;S.items=p.items;S.exp=p.exp;list();choose(t);
+  }
+  if(p.party<0&&t!=='Contra'&&t!=='Journal')say('Choose the party');
+}
+$('cmd').closest('.card').hidden=true;
+const qHome=button('⚡ Quick Bill (write, scan, speak)',openQuick);qHome.type='button';$('s1').prepend(qHome);
+const qBack=window.goBack;window.goBack=()=>{if(!quick.hidden&&$('mview').hidden)qClose();else qBack()};
+if(cfg.company)openQuick();

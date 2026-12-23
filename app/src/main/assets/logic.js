@@ -35,8 +35,9 @@ function gstLedger(cfg,out,h,gst){
 }
 const UT_STATES=['chandigarh','ladakh','lakshadweep','andaman nicobar islands','dadra nagar haveli and daman diu'];
 const localHead=state=>UT_STATES.includes(norm(state))?'UTGST':'SGST';
+const gstOf=(it,m)=>String(m?.gst??'')!==''?num(m.gst):num(it.gst)||0;
 function compute(d,cfg){
-  const errors=[],taxes={},items=[],parties=parseParties(cfg.parties),stock=parseItems(cfg.items);
+  const errors=[],taxes={},items=[],noGst=[],parties=parseParties(cfg.parties),stock=parseItems(cfg.items);
   const party=parties[num(d.party)];
   if(!TYPES.includes(d.type))errors.push('Choose a voucher type');
   if(!party)errors.push('Select a party');else if(!party.state)errors.push('Enter the party’s state in Settings');
@@ -47,12 +48,13 @@ function compute(d,cfg){
   const out=['Sales','Sales Order','Credit Note'].includes(d.type);
   const addTax=(h,gst,tax)=>{if(!tax)return;const l=gstLedger(cfg,out,h,gst);if(l.error&&!errors.includes(l.error))errors.push(l.error);taxes[l.name]=(taxes[l.name]||0)+tax;};
   (d.items||[]).forEach((it,k)=>{
-    const m=stock[num(it.item)],qty=num(it.qty),rate=num(it.rate),gst=num(it.gst),n=`Item ${k+1}: `;
+    const m=stock[num(it.item)],qty=num(it.qty),rate=num(it.rate),gst=gstOf(it,m),n=`Item ${k+1}: `;
     if(!m)errors.push(n+'select an item');
     if(!(qty>0&&isFinite(qty)))errors.push(n+'enter qty');
     if(!(rate>0&&isFinite(rate)))errors.push(n+'enter rate');
     if(!(gst>=0&&gst<=100))errors.push(n+'enter GST %');
     if(!m||!(qty>0)||!(rate>0)||!(gst>=0))return;
+    if(String(m.gst??'')===''&&!gst)noGst.push(m.name);
     const disc=num(it.disc)||0;
     if(!(disc>=0&&disc<100))errors.push(n+'discount % is invalid');
     const amount=r2(qty*rate*(1-disc/100));items.push({name:m.name,unit:m.unit,qty,rate,gst,disc,amount});
@@ -60,14 +62,26 @@ function compute(d,cfg){
       addTax(h,gst,amount*gst/100/(inter?1:2));}
   });
   if(!(d.items||[]).length)errors.push('No items');
-  const freight=r2(num(d.freight)||0),fg=num(d.freightGst)||0;
-  if(!(freight>=0&&fg>=0&&fg<=100))errors.push('Freight is invalid');
-  if(freight>0)for(const h of inter?['IGST']:['CGST',localHead(cfg.state)])addTax(h,fg,freight*fg/100/(inter?1:2));
+  // Exp on bill: with GST joins the taxable value, without GST is added after tax. Blank % = rate of the biggest item value.
+  const byRate={};for(const i of items)byRate[i.gst]=(byRate[i.gst]||0)+i.amount;
+  const mainGst=num((Object.entries(byRate).sort((x,y)=>y[1]-x[1])[0]||[0])[0])||0;
+  const list=[...(d.expenses||[])];
+  if(num(d.freight)>0)list.push({ledger:cfg.freightLedger,amount:d.freight,withGst:true,gst:num(d.freightGst)||0});
+  const exps=[];
+  for(const e of list){
+    if(!e.ledger&&String(e.amount??'')==='')continue;
+    const amount=r2(num(e.amount)||0),gst=!e.withGst?0:String(e.gst??'')===''?mainGst:num(e.gst);
+    if(!e.ledger)errors.push('Choose the expense ledger');
+    if(!(amount>0))errors.push('Expense amount is invalid'+(e.ledger?': '+e.ledger:''));
+    if(!(gst>=0&&gst<=100))errors.push('Expense GST % is invalid');
+    exps.push({ledger:e.ledger,amount,withGst:!!e.withGst,gst});
+    if(gst>0)for(const h of inter?['IGST']:['CGST',localHead(cfg.state)])addTax(h,gst,amount*gst/100/(inter?1:2));
+  }
   for(const k in taxes){taxes[k]=r2(taxes[k]);if(!taxes[k])delete taxes[k];}
   const subtotal=r2(items.reduce((s,i)=>s+i.amount,0));
-  let total=r2(Object.values(taxes).reduce((s,x)=>s+x,subtotal+freight)),round=0;
-  if(String(cfg.roundoff).toLowerCase()==='yes'){round=r2(Math.round(total)-total);total=Math.round(total);}
-  return {errors,party,items,taxes,subtotal,freight,round,total};
+  let total=r2(Object.values(taxes).reduce((s,x)=>s+x,subtotal+exps.reduce((s,e)=>s+e.amount,0))),round=0;
+  if(String(cfg.roundoff||'').trim().toLowerCase()!=='no'){round=r2(Math.round(total)-total);total=Math.round(total);}
+  return {errors,noGst,party,items,taxes,subtotal,exps,round,total};
 }
 const isMoney=t=>['Receipt','Payment','Contra','Journal'].includes(t);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -90,8 +104,10 @@ function buildXml(d,c,cfg){
     const debit=!partyDebit,q=`${i.qty} ${i.unit}`,a=t('AMOUNT',amt(debit,i.amount)),qs=t('ACTUALQTY',q)+t('BILLEDQTY',q);
     body+=`<ALLINVENTORYENTRIES.LIST>${t('STOCKITEMNAME',i.name)}${t('ISDEEMEDPOSITIVE',yn(debit))}${t('RATE',i.rate+'/'+i.unit)}${a}${qs}${i.disc?t('DISCOUNT',i.disc):''}<BATCHALLOCATIONS.LIST>${t('GODOWNNAME',cfg.godown)}${t('BATCHNAME','Primary Batch')}${order?t('ORDERNO',d.ref||'TV-'+ymd(d.date))+t('ORDERDUEDATE',ymd(d.date)):''}${a}${qs}</BATCHALLOCATIONS.LIST>${entry('ACCOUNTINGALLOCATIONS.LIST',main,debit,i.amount)}</ALLINVENTORYENTRIES.LIST>`;
   }
+  const expXml=g=>(c.exps||[]).filter(e=>e.withGst===g).map(e=>entry('LEDGERENTRIES.LIST',e.ledger,!partyDebit,e.amount)).join('');
+  body+=expXml(true);
   for(const l in c.taxes)body+=entry('LEDGERENTRIES.LIST',l,!partyDebit,c.taxes[l]);
-  if(c.freight)body+=entry('LEDGERENTRIES.LIST',cfg.freightLedger,!partyDebit,c.freight);
+  body+=expXml(false);
   if(c.round)body+=entry('LEDGERENTRIES.LIST',cfg.roundLedger,!partyDebit,c.round);
   return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES>${t('SVCURRENTCOMPANY',cfg.company)}</STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE><VOUCHER VCHTYPE="${d.type}" ACTION="Create" OBJVIEW="Invoice Voucher View">`
    +t('DATE',ymd(d.date))+t('EFFECTIVEDATE',ymd(d.date))+(d.vno?t('VOUCHERNUMBER',d.vno):'')+t('VCHENTRYMODE','Item Invoice')

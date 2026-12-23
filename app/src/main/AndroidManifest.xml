@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:label="Tally Voice" android:icon="@drawable/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="true"
+    <application android:label="MobiPrimo" android:icon="@drawable/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">

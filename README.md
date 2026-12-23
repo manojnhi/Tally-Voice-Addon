@@ -1,9 +1,9 @@
-# Tally Voice (Android)
+# MobiPrimo (Android)
 
 ## GitHub par APK banana
-1. Naya repo banayein. Zip extract karke `TallyVoice` folder ke ANDAR ki sab cheezein upload karein.
+1. Naya repo banayein. Zip extract karke `MobiPrimo` folder ke ANDAR ki sab cheezein upload karein.
 2. `.github` folder hidden hota hai. Upload na ho to: Add file > Create new file > naam `.github/workflows/build.yml`, content paste, Commit.
-3. Actions tab > Build APK (ya Run workflow) > green hone par Artifacts se `TallyVoice-apk` download, extract, install.
+3. Actions tab > Build APK (ya Run workflow) > green hone par Artifacts se `MobiPrimo-apk` download, extract, install.
 
 ## PC / Tally
 1. F1 > Settings > Connectivity: TallyPrime acts as = Both, Port 9000. Company khuli rakhein.
