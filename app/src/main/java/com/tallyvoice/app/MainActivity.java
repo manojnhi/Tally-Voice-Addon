@@ -100,6 +100,20 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void takePhoto() {
+            runOnUiThread(() -> {
+                new File(getCacheDir(), "camera.jpg").delete();
+                android.net.Uri uri = android.net.Uri.parse("content://com.tallyvoice.app.pdf/camera.jpg");
+                Intent i = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                    .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                i.setClipData(android.content.ClipData.newRawUri("photo", uri));
+                try { startActivityForResult(i, 6); }
+                catch (Exception e) { js("onPhoto('')"); }
+            });
+        }
+
+        @JavascriptInterface
         public void autoBackup(String name, String text) {
             try {
                 if (android.os.Build.VERSION.SDK_INT < 29) {
@@ -231,6 +245,37 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Shrinks the photo, turns it upright and hands it to the page as base64 JPEG. */
+    private void sendPhoto(android.net.Uri uri) {
+        try {
+            android.graphics.BitmapFactory.Options opt = new android.graphics.BitmapFactory.Options();
+            opt.inJustDecodeBounds = true;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                android.graphics.BitmapFactory.decodeStream(in, null, opt);
+            }
+            opt.inSampleSize = 1;
+            while (Math.max(opt.outWidth, opt.outHeight) / opt.inSampleSize > 2200) opt.inSampleSize *= 2;
+            opt.inJustDecodeBounds = false;
+            android.graphics.Bitmap b;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                b = android.graphics.BitmapFactory.decodeStream(in, null, opt);
+            }
+            int turn = 0;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                int o = new android.media.ExifInterface(in).getAttributeInt("Orientation", 1);
+                turn = o == 6 ? 90 : o == 3 ? 180 : o == 8 ? 270 : 0;
+            }
+            if (turn != 0) {
+                android.graphics.Matrix m = new android.graphics.Matrix();
+                m.postRotate(turn);
+                b = android.graphics.Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out);
+            js("onPhoto('" + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP) + "')");
+        } catch (Exception e) { js("onPhoto('')"); }
+    }
+
     @Override
     public void onBackPressed() { js("goBack()"); }
 
@@ -254,16 +299,8 @@ public class MainActivity extends Activity {
             if (result == RESULT_OK) web.setVisibility(android.view.View.VISIBLE);
             else finish();
         }
-        if (request == 5 && result == RESULT_OK && data != null) {
-            try (InputStream in = getContentResolver().openInputStream(data.getData())) {
-                android.graphics.BitmapFactory.Options opt = new android.graphics.BitmapFactory.Options();
-                opt.inSampleSize = 2;
-                android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeStream(in, null, opt);
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out);
-                js("onPhoto('" + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP) + "')");
-            } catch (Exception e) { js("onPhoto('')"); }
-        }
+        if (request == 5 && result == RESULT_OK && data != null) sendPhoto(data.getData());
+        if (request == 6 && result == RESULT_OK) sendPhoto(android.net.Uri.fromFile(new File(getCacheDir(), "camera.jpg")));
         if (request == 1 && result == RESULT_OK && data != null) {
             ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
             if (r != null && !r.isEmpty()) js("onSpeech(" + JSONObject.quote(r.get(0)) + ")");

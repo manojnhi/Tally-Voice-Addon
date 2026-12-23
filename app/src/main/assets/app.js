@@ -172,13 +172,23 @@ async function tallyList(type,fetch,group){
 }
 const field=s=>String(s).replace(/[|\r\n]+/g,' ').trim();
 const partyText=a=>a.map(p=>[p.name,p.state,p.aliases.join(', '),p.gstin,p.billwise].join(' | ')).join('\n');
+// an alias such as P101 or KB-1 given in Tally becomes the code of that party or item
+function tallyCodes(list){
+  const out={};
+  for(const e of list){
+    const name=e.getAttribute('NAME'),code=all(e,'NAME.LIST').flatMap(l=>all(l,'NAME')).map(n=>n.textContent.trim()).filter(a=>a!==name)
+      .map(a=>a.replace(/[\s-]/g,'').toUpperCase()).find(a=>/^[A-Z]{1,4}\d{1,6}$/.test(a));
+    if(code)out[name]=code;
+  }
+  return out;
+}
 let syncing=false;
 async function sync(quiet){
   if(syncing||busy)return;syncing=true;if(!quiet)say('Loading data from Tally...');
   try{
-    const f='NAME,LEDSTATENAME,PARTYGSTIN,ISBILLWISEON,LEDMAILINGDETAILS.*,LEDGSTREGDETAILS.*';
+    const f='NAME,LEDSTATENAME,PARTYGSTIN,ISBILLWISEON,LEDMAILINGDETAILS.*,LEDGSTREGDETAILS.*,LANGUAGENAME.*';
     const led=[...await tallyList('Ledger',f,'Sundry Debtors'),...await tallyList('Ledger',f,'Sundry Creditors')];
-    const stk=await tallyList('StockItem','NAME,PARENT,BASEUNITS,GSTDETAILS.*,HSNDETAILS.*');
+    const stk=await tallyList('StockItem','NAME,PARENT,BASEUNITS,GSTDETAILS.*,HSNDETAILS.*,LANGUAGENAME.*');
     const groups={};try{for(const g of await query('StockGroup','NAME,PARENT,GSTDETAILS.*'))groups[g.getAttribute('NAME')]=g}catch(e){}
     if(!led.length&&!stk.length)throw new Error('No party or item found in Tally. Check the company name.');
     if(quiet&&(S.type||!$('set').hidden||!$('hist').hidden))return;
@@ -191,6 +201,7 @@ async function sync(quiet){
       return[name,field(val(e,'BASEUNITS'))||'Nos',gst!==''?gst:o?.gst||'',(o?.aliases||[]).join(', '),field(val(e,'HSNCODE'))||o?.hsn||''].join(' | ')});
     cfg.ledgers=(await query('Ledger','NAME,PARENT')).filter(e=>e.getAttribute('NAME')).map(e=>[e.getAttribute('NAME'),val(e,'PARENT')]);
     await autoSetup();
+    cfg.tcodes={party:tallyCodes(led),item:tallyCodes(stk)};
     cfg.parties=partyText(parties);cfg.items=items.join('\n');store('cfg',cfg);
     const open=!$('set').hidden;reset();if(open)settings();
     say(`✅ ${parties.length} parties and ${items.length} items loaded`+(skipped?` (${skipped} names skipped because of "|")`:''));
@@ -517,7 +528,7 @@ function narrow(box,sel){
   if(q&&list.length===2){el.value=list[1].value}
   if(el.value!==old)el.onchange?.();
 }
-const search=$('fparty').cloneNode();search.id='fmparty';search.placeholder='Search party';$('mparty').closest('label').before(search);
+const search=$('fparty').cloneNode();search.id='fmparty';search.placeholder='Party name or code';$('mparty').closest('label').before(search);
 const SEARCH={};
 for(const [sel,box] of Object.entries(SEARCH))$(box).oninput=()=>narrow(box,sel);
 function addMic(id){
@@ -587,8 +598,19 @@ function drawGstMap(){
 $('s_gstMode').onchange=$('s_state').onchange=drawGstMap;
 drawGstMap();
 
-// Match spoken or typed words anywhere in the name, in any order. All words first, else the most words.
+// One search for parties and items everywhere: by Tally code first, then by name
+const codeOf=name=>cfg.tcodes?.party?.[name]||cfg.tcodes?.item?.[name]||'';
+const withCode=name=>codeOf(name)?codeOf(name)+' · '+name:name;
 function wordSearch(q,opts){
+  const k=String(q).replace(/[\s-]/g,'').toUpperCase();
+  if(!/^[A-Z]{0,4}\d{1,6}$/.test(k))return nameSearch(q,opts);
+  const num=/^\d{2,}$/.test(k),hits=opts.map(o=>({o,c:codeOf(o.text)}))
+    .filter(x=>x.c&&(x.c.startsWith(k)||(num&&x.c.replace(/^[A-Z]+/,'').startsWith(k))))
+    .sort((a,b)=>(b.c===k)-(a.c===k)||a.c.localeCompare(b.c,undefined,{numeric:true})).map(x=>x.o);
+  return [...new Set([...hits,...nameSearch(q,opts)])];
+}
+// Match spoken or typed words anywhere in the name, in any order. All words first, else the most words.
+function nameSearch(q,opts){
   const words=norm(q).split(' ').filter(Boolean);if(!words.length)return opts;
   const scored=opts.map(o=>{const n=norm(o.text),j=n.replace(/ /g,'');
     return {o,s:words.filter(w=>[w,w.length>3?w.replace(/s$/,''):w].some(x=>n.includes(x)||j.includes(x))).length}});
@@ -600,11 +622,11 @@ function wordSearch(q,opts){
 for(const [boxId,selId] of [['fparty','party'],['fmparty','mparty'],['fitem','item']]){
   const box=$(boxId),sel=$(selId),label=sel.closest('label'),drop=document.createElement('div');
   const text=()=>sel.value?sel.options[sel.selectedIndex].text:'';
-  sel.style.display='none';sel.before(box);label.after(drop);box.placeholder=selId==='item'?'Type to search item':'Type to search party';box.autocomplete='off';
+  sel.style.display='none';sel.before(box);label.after(drop);box.placeholder=selId==='item'?'Item name or code':'Party name or code';box.autocomplete='off';
   const draw=q=>{
     drop.innerHTML='';
     for(const o of wordSearch(q,[...sel.options].filter(o=>o.value)).slice(0,30)){
-      const b=document.createElement('button');b.type='button';b.className='sec';b.textContent=o.text;b.style.cssText='display:block;width:100%;text-align:left';
+      const b=document.createElement('button');b.type='button';b.className='sec';b.textContent=withCode(o.text);b.style.cssText='display:block;width:100%;text-align:left';
       b.onclick=()=>{sel.value=o.value;box.value=o.text;drop.innerHTML='';sel.dispatchEvent(new Event('change'))};drop.append(b);
     }
   };
@@ -951,7 +973,7 @@ const showTotal=()=>{setTimeout(taxLines);const items=S.items.filter(used),c=ite
 function addRow(it={item:''}){
   const stock=parseItems(cfg.items),name=()=>stock[num(it.item)]?.name||it.heard||'';
   const row=document.createElement('div');row.style.cssText='border-bottom:1px solid var(--line);padding:3px 0';
-  row.innerHTML='<div class="gl"><input data-f="name" placeholder="Item" aria-label="Item" autocomplete="off">'+[['qty','Qty'],['rate','Rate'],['gst','GST %'],['disc','Disc %']].map(([f,t])=>`<input data-f="${f}" type="number" step="any" inputmode="decimal" aria-label="${t}">`).join('')+'<span class="per"></span><small></small></div>';
+  row.innerHTML='<div class="gl"><input data-f="name" placeholder="Item or code" aria-label="Item" autocomplete="off">'+[['qty','Qty'],['rate','Rate'],['gst','GST %'],['disc','Disc %']].map(([f,t])=>`<input data-f="${f}" type="number" step="any" inputmode="decimal" aria-label="${t}">`).join('')+'<span class="per"></span><small></small></div>';
   const box=k=>row.querySelector(`[data-f=${k}]`),sum=row.querySelector('small'),item=box('name');
   const amount=()=>{row.querySelector('.per').textContent=stock[num(it.item)]?.unit||'';if(it.item!==''&&(String(it.gst??'')===''||(cfg.myGst||{})[stock[num(it.item)]?.name]))row.classList.add('ng');if(num(it.disc)>0)row.classList.add('nd');const x=num(it.qty)*num(it.rate)*(1-(num(it.disc)||0)/100);sum.textContent=x>0?x.toFixed(2):'';showTotal()};
   const touch=()=>{if(!S.items.includes(it))S.items.push(it)};
@@ -968,7 +990,7 @@ function addRow(it={item:''}){
     sugg.innerHTML='';item.parentNode.after(sugg);row.style.position='relative';sugg.className='sg';
     sugg.style.top=(item.parentNode.offsetTop+item.offsetTop+item.offsetHeight)+'px';sugg.style.width=item.offsetWidth+'px';
     const opts=stock.map((s,i)=>({text:s.name,value:i}));
-    for(const o of wordSearch(item.value,opts).slice(0,50)){const b=button(o.text,()=>choosePick(o.value),'sec');b.type='button';b.onpointerdown=e=>e.preventDefault();sugg.append(b)}
+    for(const o of wordSearch(item.value,opts).slice(0,50)){const b=button(withCode(o.text),()=>choosePick(o.value),'sec');b.type='button';b.onpointerdown=e=>e.preventDefault();sugg.append(b)}
   };
   item.oninput=()=>{it.item='';delete it.heard;draw()};
   item.onfocus=draw;item.onblur=()=>setTimeout(()=>{if(document.activeElement!==item&&sugg.previousSibling===item.parentNode)sugg.remove()},200);
@@ -1554,10 +1576,10 @@ qs.textContent=`#quick{position:fixed;inset:0;z-index:4;background:var(--tint);c
 #quick button.on{background:var(--pri);color:#fff}#quick .qbar button{padding:4px 14px;border-color:#fff;background:none;color:#fff;border-radius:99px}
 #quick .qrow{display:flex;gap:6px;padding:8px;flex-wrap:wrap}#quick .qrow.three button,#quick .qrow.one button{flex:1}
 #quick textarea,#quick input{margin:0 8px;width:calc(100% - 16px);background:#fff;color:#111;border:1px solid var(--pri);border-radius:10px;padding:10px}
-#quick textarea{min-height:170px;flex:none;font-size:18px}#quick p{margin:6px 10px;color:#b42318}#quick .qsug{display:flex;flex-direction:column;margin:0 8px;max-height:180px;overflow:auto;flex:none}
-#quick .qsug button{text-align:left;border-radius:0}@media print{#quick{display:none!important}}`;
+#quick textarea{min-height:230px;flex:none;font-size:18px}#quick p{margin:6px 10px;color:#b42318}#quick .qsug{display:flex;flex-direction:column;margin:0 8px;max-height:180px;overflow:auto;flex:none}
+#quick .qsug button{text-align:left;border-radius:0}#quick .qfmt{margin:6px 8px 0;padding:8px 10px;flex:none;background:#fff;border:1px dashed var(--pri);border-radius:10px;font-size:13px}#quick .qfmt b{color:var(--pri)}#quick .qfmt div{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-top:1px solid #eee}#quick .qfmt code{font-weight:700;text-align:right}@media print{#quick{display:none!important}}`;
 const QT=[['Sales','Sale'],['Purchase','Purchase'],['Sales Order','Sale Order'],['Purchase Order','Pur. Order'],['Credit Note','Credit Note'],['Debit Note','Debit Note'],['Receipt','Receipt'],['Payment','Payment'],['Contra','Contra'],['Journal','Journal']];
-quick.innerHTML='<div class="qbar"><b>Quick Bill</b><span class="clock"></span><button type="button">Skip ›</button></div><div class="qrow"></div><textarea aria-label="Bill"></textarea><input placeholder="Search and add an item" aria-label="Add item"><div class="qsug"></div><p role="status"></p><div style="flex:1"></div><div class="qrow three"></div><div class="qrow one"></div>';
+quick.innerHTML='<div class="qbar"><b>Quick Bill</b><span class="clock"></span><button type="button">Skip ›</button></div><div class="qrow"></div><textarea aria-label="Bill"></textarea><input placeholder="Search party or item (name or code)" aria-label="Add party or item"><div class="qsug"></div><p role="status"></p><div style="flex:1"></div><div class="qrow three"></div><div class="qrow one"></div>';
 document.head.append(qs);document.body.append(quick);
 const [qTypes,qThree,qOne]=quick.querySelectorAll('.qrow'),qText=quick.querySelector('textarea'),qItem=quick.querySelector('input'),qSug=quick.querySelector('.qsug'),qMsg=quick.querySelector('p');
 clocks.push(quick.querySelector('.clock'));tick();
@@ -1567,27 +1589,141 @@ const qLine=t=>{qText.value=(qText.value.trim()?qText.value.trim()+'\n':'')+t};
 function qPick(t){
   qType=t;quick.style.setProperty('--pri',{Sales:'#0f7b5f','Sales Order':'#0f7b5f',Purchase:'#5b3fb5','Purchase Order':'#5b3fb5','Credit Note':'#8e3b6e','Debit Note':'#9a5800',Receipt:'#0b7285',Payment:'#b0413e',Contra:'#5f6b1f',Journal:'#46505c'}[t]);quick.style.setProperty('--tint',TINT[t.replace(' Order','')]);[...qTypes.children].forEach((b,i)=>b.classList.toggle('on',QT[i][0]===t));
   qText.placeholder=isMoney(t)?'One entry per line:\nSharma Traders\n5000':'One entry per line:\nSharma Traders\nkeyboard 10 x 500\nfreight 100';
-  qItem.hidden=isMoney(t);qSug.innerHTML='';
+  qSug.innerHTML=qPSug.innerHTML='';qParty.value=qItem.value='';
+  qPF.host.hidden=t==='Contra'||t==='Journal';qPF.row.style.justifyContent=qPF.host.hidden?'flex-end':'';qIF.row.style.display=isMoney(t)?'none':'';
+  
+  qFormat(t);
 }
 for(const [t,label] of QT)qBtn(qTypes,label,()=>qPick(t));
 const qWrap=el('div');qWrap.style.cssText='display:block';qText.before(qWrap);qWrap.append(qText);
+// what to write on each line, shown faintly inside the empty box
+function qFormat(t){
+  const c=qCodes(),pc=Object.values(c.party)[0],ic=Object.values(c.item)[0];
+  const lines=t==='Contra'||t==='Journal'?['Write only the amount:','5000']
+    :isMoney(t)?['One entry per line:','Sharma Traders   (party)','5000   (amount)']
+    :['One entry per line:','Sharma Traders   (party)','keyboard 10 x 500   (item qty x rate)','mouse 5   (without rate)','freight 100   (expense)'];
+  if(t!=='Contra'&&t!=='Journal'){
+    if(pc)lines.push('Party code: '+pc);
+    if(ic&&!isMoney(t))lines.push('Item code: '+ic+' 10 x 500');
+  }
+  qText.placeholder=lines.join('\n');
+}
 const qWrite=()=>{closePad();writing=true;openPad(qWrap,null)};
 qBtn(qThree,'Write',qWrite,PEN);
 qBtn(qThree,'Scan',()=>{writing=false;closePad();$('scan').click()},'▥');
 qBtn(qThree,'Speak',()=>{writing=false;closePad();micTarget=null;voice(cfg.lang)},speakIcon);
+const qPhotos=el('div');qPhotos.className='qrow three';qThree.after(qPhotos);
+let qReading=false;
+const qShot=fn=>{if(qReading)return;if(!cfg.gemini.trim())return qMsg.textContent='Photo reading needs a Gemini API key in Settings (press Skip, then Settings).';writing=false;closePad();qMsg.textContent='';fn()};
+qBtn(qPhotos,'📷 Camera',()=>qShot(()=>Android.takePhoto()));
+qBtn(qPhotos,'🖼 Gallery',()=>qShot(()=>Android.pickPhoto()));
+// turn the AI answer into the same line format the user types
+function qPhotoLines(p,t){
+  const s=v=>String(v??'').replace(/[\r\n]+/g,' ').trim(),n=v=>{const x=s(v).replace(/[,₹\s]/g,'');return /^\d+(\.\d+)?$/.test(x)&&Number(x)>0?x:''};
+  const out=[];
+  if(t!=='Contra'&&t!=='Journal'&&s(p.party))out.push(s(p.party));
+  if(isMoney(t)){if(n(p.amount))out.push(n(p.amount));return out}
+  for(const i of Array.isArray(p.items)?p.items:[]){
+    if(!s(i.name))continue;const q=n(i.qty),r=n(i.rate);
+    out.push(s(i.name)+(q?' '+q+(r?' x '+r:''):r?' @'+r:''));
+  }
+  for(const e of Array.isArray(p.expenses)?p.expenses:[])if(s(e.name)&&n(e.amount))out.push(s(e.name)+' '+n(e.amount));
+  return out;
+}
+async function qReadPhoto(img){
+  const t=qType;qReading=true;qMsg.textContent='Reading the photo...';
+  const prompt=`Read this photo of a bill or handwritten slip for a ${t} voucher. It may be in Hindi or English. Reply with JSON only:
+{"party":"","amount":null,"items":[{"name":"","qty":null,"rate":null}],"expenses":[{"name":"","amount":null}]}
+party is the other business or person. rate is per unit without tax. amount is the total money, for receipt or payment. expenses are only freight, labour or packing; never tax or total lines. Write names in Roman letters. Never guess: unreadable or missing means null or "".`;
+  try{
+    const res=await http(`https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:generateContent`,{'Content-Type':'application/json','x-goog-api-key':cfg.gemini.trim()},JSON.stringify({contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:img}}]}],generationConfig:{responseMimeType:'application/json'}}));
+    if(res.status!==200)throw new Error('AI error '+res.status+'. Check internet and the API key.');
+    const lines=qPhotoLines(JSON.parse(JSON.parse(res.text).candidates[0].content.parts[0].text),t);
+    if(t!==qType)throw new Error('Voucher type changed. Take the photo again.');
+    if(!lines.length)throw new Error('Nothing could be read. Take a clearer photo.');
+    qLine(lines.join('\n'));qMsg.textContent='Check every line, fill any missing quantity, then press Create Invoice.';
+  }catch(e){qMsg.textContent=e.message}
+  qReading=false;
+}
+const qPhoto=window.onPhoto;
+window.onPhoto=b=>{if(quick.hidden)return qPhoto(b);if(!b)return qMsg.textContent='Could not read the photo';qReadPhoto(b)};
 qBtn(qOne,'Clear',()=>{qText.value='';qMsg.textContent='';closePad()});
 qBtn(qOne,'Make bill',()=>qBuild(),'').classList.add('on');
 quick.querySelector('.qbar button').onclick=()=>qClose();
-function openQuick(){if(busy)return;reset();quick.hidden=false;qMsg.textContent='';qPick(qType)}
+function openQuick(){if(busy)return;reset();quick.hidden=false;qMsg.textContent='';qCodes();qPick(qType)}
 function qClose(){closePad();writing=false;quick.hidden=true;document.body.dataset.type=S.type}
-qItem.oninput=()=>{
-  qSug.innerHTML='';if(!qItem.value.trim())return;
-  const opts=parseItems(cfg.items).map((s,i)=>({text:s.name,value:i}));
-  for(const o of wordSearch(qItem.value,opts).slice(0,20))qBtn(qSug,o.text,()=>{qLine(o.text+' 1');qItem.value='';qSug.innerHTML=''});
+// party and item each have their own search box (name or code)
+const qParty=el('input'),qPSug=el('div');qPSug.className='qsug';
+qParty.placeholder='Party name or code';qParty.setAttribute('aria-label','Search party');qParty.style.marginBottom='0';
+qItem.before(qParty,qPSug);
+qItem.placeholder='Item name or code';qItem.setAttribute('aria-label','Add item');
+// only one party in a bill: the chosen one replaces any party line and goes on top
+function qSetParty(x){
+  const parties=parseParties(cfg.parties);
+  const others=qText.value.split('\n').map(l=>l.trim()).filter(l=>l&&qCode(l)?.kind!=='party'&&match(l,parties)<0);
+  qText.value=[x.name,...others].join('\n');
+}
+for(const [box,sug,kind,pick] of [[qParty,qPSug,'party',qSetParty],[qItem,qSug,'item',x=>qLine(x.name+' 1')]]){
+  const draw=()=>{
+    sug.innerHTML='';
+    const codes=qCodes()[kind],all=qNames(kind).map(name=>({name,code:codes[name]}));
+    for(const o of wordSearch(box.value.trim(),all.map((x,i)=>({text:x.name,value:i}))).slice(0,20)){
+      const x=all[o.value],b=qBtn(sug,withCode(x.name),()=>{pick(x);box.value='';sug.innerHTML='';box.blur()});
+      b.onpointerdown=e=>e.preventDefault();
+    }
+  };
+  box.autocomplete='off';box.oninput=box.onfocus=draw;box.onblur=()=>setTimeout(()=>{sug.innerHTML=''},200);
+}
+// symbol buttons sit beside the party and item boxes; only Create Invoice stays at the bottom
+let qBox=null; // the search box waiting for spoken or written words
+qs.textContent+=`#quick .qfield{display:flex;gap:3px;margin:0 8px 6px;flex:none;align-items:center}#quick .qhost{flex:1;min-width:0}
+#quick .qfield{gap:0;background:#fff;border:1px solid var(--pri);border-radius:10px;padding-right:3px}#quick .qfield input{width:100%;margin:0;min-width:0;border:0;background:transparent}#quick .qfield button{flex:none;width:32px;height:40px;padding:0;font-size:16px;border:0;background:transparent}#quick textarea::placeholder{color:#9aa5b1;font-size:15px;line-height:1.55}
+#quick .qmake{display:flex;flex:none;position:sticky;bottom:0;background:var(--tint);padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}#quick .qmake button{flex:1;font-size:16px;padding:12px}`;
+const qOld=[...qThree.children,...qPhotos.children,...qOne.children]; // write, scan, speak, camera, gallery, clear, make
+const qIcon=(b,icon,label)=>{b.innerHTML=icon;b.title=label;b.setAttribute('aria-label',label);return b};
+const qRowFor=(input,kind)=>{
+  const row=el('div'),host=el('div');row.className='qfield';host.className='qhost';input.before(row);host.append(input);row.append(host);
+  const speak=qIcon(el('button'),speakIcon,'Speak '+kind);speak.type='button';
+  speak.onclick=()=>{closePad();writing=false;micTarget=null;const search=!host.hidden;qBox=search?input:null;voice(search?'en-IN':cfg.lang)}; // en-IN: names come in English letters
+  row.append(speak);return{row,host};
 };
+const qPF=qRowFor(qParty,'party'),qIF=qRowFor(qItem,'item');
+const qCam=qIcon(qOld[3],'📷','Camera'),qGal=qIcon(qOld[4],'🖼','Gallery');
+qIF.row.append(qIcon(qOld[1],'▥','Scan barcode'));
+const qClear=qIcon(qOld[5],'✕','Clear bill');// colour picture symbols: drawn here so they look the same on every phone
+const qArt=body=>'<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" style="display:block;margin:auto;pointer-events:none">'+body+'</svg>';
+qGal.innerHTML=qArt('<rect x="2" y="3.5" width="20" height="17" rx="3" fill="#4fc3f7"/><circle cx="8" cy="9" r="2.4" fill="#ffd54f"/><path d="M2 18l6-6 4 4 4-5 6 7a3 3 0 0 1-3 2.5H5A3 3 0 0 1 2 18z" fill="#43a047"/><rect x="2" y="3.5" width="20" height="17" rx="3" fill="none" stroke="#1565c0" stroke-width="1.5"/>');
+qCam.innerHTML=qArt('<path d="M8 4h8l1.6 3H6.4z" fill="#546e7a"/><rect x="2" y="6.5" width="20" height="14" rx="3" fill="#607d8b"/><circle cx="12" cy="13.5" r="5" fill="#fff"/><circle cx="12" cy="13.5" r="3.4" fill="#1e88e5"/><circle cx="18.5" cy="9.5" r="1.3" fill="#ffca28"/>');
+qClear.innerHTML=qArt('<circle cx="12" cy="12" r="10" fill="#e53935"/><path d="M8 8l8 8M16 8l-8 8" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>');
+qOld[1].innerHTML=qArt('<rect x="2" y="4" width="20" height="16" rx="3" fill="#fff3e0" stroke="#fb8c00" stroke-width="1.5"/><path d="M6 8v8M9 8v8M11 8v8M14 8v8M16.5 8v8M18 8v8" stroke="#263238" stroke-width="1.2"/><path d="M4 12h16" stroke="#e53935" stroke-width="1.6"/>');
+for(const b of [qPF,qIF].map(f=>f.row.querySelector('[aria-label^="Speak"]')))b.innerHTML=qArt('<rect x="8.5" y="2" width="7" height="13" rx="3.5" fill="#e53935"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8.5 22h7" fill="none" stroke="#3949ab" stroke-width="2" stroke-linecap="round"/>');
+// camera, gallery and clear sit inside the bill box, top right
+const qTools=el('div');qTools.className='qtools';qTools.append(qCam,qGal,qClear);qWrap.append(qTools);
+qs.textContent+=`#quick .qtools{position:absolute;top:4px;right:12px;display:flex;gap:2px}#quick .qtools button{width:36px;height:36px;padding:0;font-size:17px;border:0;background:transparent}#quick textarea:not(:placeholder-shown){padding-right:120px}`;
+qWrap.style.cssText='display:block;position:relative;flex:none';
+const qMake=el('div');qMake.className='qmake';qOld[6].textContent='Create Invoice';qMake.append(qOld[6]);
+qOne.after(qMake);qThree.remove();qPhotos.remove();qOne.remove();
+// words spoken or written for a box: show them there and open the matching list
+function qHeard(box,text){
+  box.value=text.trim().replace(/\.$/,'');box.oninput();
+  const sug=box===qParty?qPSug:qSug;
+  qMsg.textContent=sug.children.length?'':'Nothing found for "'+box.value+'". Say it again or type.';
+}
+
+// a typed code turns into the name once its line is complete (Enter, or leaving the box)
+function qNamed(all){
+  const lines=qText.value.split('\n');
+  qText.value=lines.map((l,i)=>{
+    if(!all&&i===lines.length-1)return l;
+    const c=qCode(l.trim());return c&&!qProblem(c)?(c.name+' '+c.rest).trim():l;
+  }).join('\n');
+}
+qText.addEventListener('change',()=>qNamed(true));
+qText.addEventListener('input',e=>{if(e.inputType==='insertLineBreak'&&qText.selectionStart===qText.value.length)qNamed(false)});
+
 // written and spoken text is added line by line
 const qSpeech=window.onSpeech;
-window.onSpeech=t=>{if(quick.hidden||micTarget)return qSpeech(t);qLine(t);if(writing)setTimeout(qWrite,100)};
+window.onSpeech=t=>{const box=qBox;qBox=null;if(quick.hidden||micTarget)return qSpeech(t);if(box)return qHeard(box,t);qLine(t);if(writing)setTimeout(qWrite,100)};
 const qScan=window.onScan;
 window.onScan=code=>{
   if(quick.hidden)return qScan(code);
@@ -1597,10 +1733,44 @@ window.onScan=code=>{
   if(i<0)lines.push(name+' 1');else lines[i]=name+' '+(Number(lines[i].slice(name.length+1))+1);
   qText.value=lines.join('\n');qMsg.textContent='';
 };
+// Party and item codes come only from the alias given in Tally
+const qNames=k=>(k==='party'?parseParties(cfg.parties):parseItems(cfg.items)).map(x=>x.name);
+function qCodes(){
+  const t=cfg.tcodes||{},c={party:{},item:{}};
+  for(const k of ['party','item'])for(const name of qNames(k))if(Object.prototype.hasOwnProperty.call(t[k]||{},name))c[k][name]=t[k][name];
+  return c;
+}
+// a line that starts with a code: {kind,code,index,rest}; index -1 if no such code; null if not a code
+function qCode(line){
+  const m=line.match(/^([a-z]{1,4})\s?-?\s?(\d{1,6})(?=$|\s)(.*)$/i);if(!m)return null;
+  const code=(m[1]+m[2]).toUpperCase(),codes=qCodes();
+  if(match(line,parseParties(cfg.parties))>=0||match(line,parseItems(cfg.items))>=0)return null;
+  for(const k of ['party','item']){
+    const names=qNames(k),i=names.findIndex(n=>codes[k][n]===code);
+    if(i>=0)return{kind:k,code,index:i,name:names[i],rest:m[3].trim()};
+  }
+  const prefixes=Object.values(codes).flatMap(o=>Object.values(o)).map(v=>v.replace(/\d+$/,''));
+  return prefixes.includes(m[1].toUpperCase())?{code,index:-1,rest:m[3].trim()}:null;
+}
+const qQty=/^(\d+(?:\.\d+)?)(?:\s*(?:x|×|\*|@)\s*(\d+(?:\.\d+)?))?$/i;
+// what is wrong with a code line, or ''
+function qProblem(c){
+  if(c.index<0)return c.code+': no such code';
+  if(c.kind==='party')return c.rest?c.code+' is a party: write only the code on its line':'';
+  if(isMoney(qType))return c.code+' is an item: not used in '+qType;
+  return qQty.test(c.rest)?'':c.code+' '+c.name+': write quantity, like '+c.code+' 10 x 500';
+}
+
 const EXP=[[/^(bhada|bhara|freight|cartage|transport)/i,/freight|cartage|bhada|transport/i],[/^(mazdoori|mazduri|labou?r|palledari)/i,/mazdoo?ri|labou?r|palledari/i],[/^(packing)/i,/packing/i]];
 function qParse(){
   const parties=parseParties(cfg.parties),stock=parseItems(cfg.items),out={party:-1,items:[],exp:[],amount:'',rest:[]};
   for(const line of qText.value.split('\n').map(x=>x.trim()).filter(Boolean)){
+    const c=qCode(line);
+    if(c){
+      if(c.kind==='party'){if(out.party<0)out.party=c.index;else out.rest.push(c.name)}
+      else{const q=c.rest.match(qQty);out.items.push({heard:c.name,item:String(c.index),qty:q[1],rate:q[2]||'',gst:stock[c.index].gst??''})}
+      continue;
+    }
     let m;const e=EXP.find(x=>x[0].test(line));
     if(e&&(m=line.match(/^\D+?\s*(\d+(?:\.\d+)?)$/))){
       const led=(cfg.ledgers||[]).map(l=>l[0]).find(n=>e[1].test(n))||(e===EXP[0]?cfg.freightLedger:'');
@@ -1613,11 +1783,14 @@ function qParse(){
   return out;
 }
 async function qBuild(){
+  if(qReading)return qMsg.textContent='Please wait, the photo is still being read.';
   if(!qText.value.trim())return qMsg.textContent='First write, speak or choose an item.';
   closePad();writing=false;
+  const bad=qText.value.split('\n').map(x=>qCode(x.trim())).filter(Boolean).map(qProblem).find(Boolean);
+  if(bad){return qMsg.textContent=bad}
   const p=qParse(),t=qType,found=isMoney(t)?p.amount:p.items.length;
   if(!found||p.rest.length){ // free sentence: ask the AI
-    $('cmd').value=(QT.find(x=>x[0]===t)[1])+' voucher: '+qText.value.replace(/\n/g,', ');
+    $('cmd').value=(QT.find(x=>x[0]===t)[1])+' voucher: '+qText.value.split('\n').map(l=>{const c=qCode(l.trim());return c?c.name+' '+c.rest:l}).join(', ');
     qClose();return understand();
   }
   quick.hidden=true;
@@ -1632,3 +1805,21 @@ $('cmd').closest('.card').hidden=true;
 const qHome=button('⚡ Quick Bill (write, scan, speak)',openQuick);qHome.type='button';$('s1').prepend(qHome);
 const qBack=window.goBack;window.goBack=()=>{if(!quick.hidden&&$('mview').hidden)qClose();else qBack()};
 if(cfg.company)openQuick();
+
+// The same colour picture symbols on every screen, also on buttons made later
+{
+  const art=(body,size)=>`<svg data-art viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" style="vertical-align:middle;pointer-events:none;flex:none">${body}</svg>`;
+  const MIC='<rect x="8.5" y="2" width="7" height="13" rx="3.5" fill="#e53935"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8.5 22h7" fill="none" stroke="#3949ab" stroke-width="2" stroke-linecap="round"/>';
+  const PENCIL='<path d="M3 21l1.3-5L15 5.300l3.700 3.700L8 19.700z" fill="#ffb300"/><path d="M15 5.300l1.600-1.600a1.700 1.700 0 0 1 2.400 0l1.300 1.300a1.700 1.700 0 0 1 0 2.400L18.700 9z" fill="#ec407a"/><path d="M3 21l1.3-5L8 19.700z" fill="#ffe0b2"/><path d="M3 21l.6-2.300L5.300 20.400z" fill="#263238"/>';
+  const CAMERA=qCam.querySelector('svg').innerHTML,SCAN=qOld[1].querySelector('svg').innerHTML;
+  const paint=()=>{
+    for(const s of document.querySelectorAll('svg:not([data-art])')){
+      const h=s.innerHTML,body=h.includes('M12 17.5V21')?MIC:h.includes('M4 20l1-4')?PENCIL:'';
+      if(body)s.outerHTML=art(body,Math.max(22,Number(s.getAttribute('width'))||22));
+    }
+    const scan=$('scan'),photo=$('photo')?.querySelector('b');
+    if(scan&&!scan.querySelector('[data-art]'))scan.insertAdjacentHTML('afterbegin',art(SCAN,24)+' ');
+    if(photo&&!photo.querySelector('[data-art]'))photo.innerHTML=art(CAMERA,28);
+  };
+  paint();new MutationObserver(paint).observe(document.body,{childList:true,subtree:true});
+}
