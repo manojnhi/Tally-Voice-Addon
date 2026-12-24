@@ -212,13 +212,6 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void scan() {
-            runOnUiThread(() -> com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(MainActivity.this).startScan()
-                .addOnSuccessListener(b -> js("onScan(" + JSONObject.quote(String.valueOf(b.getRawValue())) + ")"))
-                .addOnFailureListener(e -> js("say('Scanner is not available. Check internet and Google Play services.')")));
-        }
-
-        @JavascriptInterface
         public void saveFile(String name, String text) {
             backupText = text;
             runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -261,11 +254,6 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void exit() { finish(); }
-
-        @JavascriptInterface
-        public void recognize(String strokes) {
-            InkReader.read(strokes, (text, error) -> js("window.onInk(" + JSONObject.quote(text) + "," + JSONObject.quote(error) + ")"));
-        }
 
         @JavascriptInterface
         public void listen(final String lang, final int id) {

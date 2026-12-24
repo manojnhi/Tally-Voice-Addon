@@ -31,7 +31,7 @@ function show(n){
   $('title').textContent=S.type?S.type:'MobiPrimo';document.body.dataset.type=S.type;translate();
 }
 function reset(){
-  window.qFrom=false;S=fresh();transcript='';['cmd','vno','ref','refDate','qty','rate','gst','disc','freight','fgst'].forEach(i=>$(i).value='');
+  S=fresh();transcript='';['cmd','vno','ref','refDate','qty','rate','gst','disc','freight','fgst'].forEach(i=>$(i).value='');
   opts($('party'),parseParties(cfg.parties));opts($('item'),parseItems(cfg.items));$('date').value=today();list();show(1);
 }
 function choose(t){S.type=t;$('bill').hidden=t==='Sales';show(2)}
@@ -85,7 +85,7 @@ async function getNumber(){
   say(S.number?'':'Voucher posted, but its number was not received. Check Tally.');
 }
 async function send(){
-  if(busy)return;const d=draft(),c=calc();if(c.errors.length)return say(c.errors.join('\n'));
+  if(busy)return;const isNew=!S.dbid;const d=draft(),c=calc();if(c.errors.length)return say(c.errors.join('\n'));
   busy=true;$('post').disabled=true;
   const key=[cfg.company,d.type,c.party.name,d.ref,d.date,c.total].join('|');
   const warn=S.unknown?'⚠ Check the Day Book first!\n':load('sent',[]).includes(key)?'⚠ A similar voucher has already been sent!\n':'';
@@ -97,7 +97,7 @@ async function send(){
   log({status:st,transcript,xml,response:res.text});
   if(st!=='FAILED')store('sent',[key,...load('sent',[])].slice(0,500));
   if(st==='FAILED'&&!S.unknown){if(S.saved)dbPut(S.dbid,'pending',v);else{Android.dbDelete(S.dbid);S.dbid=0}}
-  if(st==='SUCCESS'){S.vchid=Number((res.text.match(/<LASTVCHID>\s*(\d+)/)||[])[1]||0);S.view=v;dbPut(S.dbid,'posted',{...v,vchid:S.vchid});show(5);await getNumber();busy=false;qNext(`✅ Bill ban gaya: ${c.party.name}, ₹${c.total.toFixed(2)}${S.number?', No. '+S.number:''}`,{d,c,no:S.number,vchid:S.vchid,dbid:S.dbid});return}
+  if(st==='SUCCESS'){S.vchid=Number((res.text.match(/<LASTVCHID>\s*(\d+)/)||[])[1]||0);S.view=v;dbPut(S.dbid,'posted',{...v,vchid:S.vchid});show(5);await getNumber();busy=false;if(isNew)vNext(d.type,`✅ Bill ban gaya: ${c.party.name}, ₹${c.total.toFixed(2)}${S.number?', No. '+S.number:''}`,{d,c,no:S.number,vchid:S.vchid,dbid:S.dbid});return}
   else{S.unknown=S.unknown||st==='UNKNOWN';$('post').disabled=false;say(S.unknown?'⚠ No response. Check the Tally Day Book BEFORE sending again.':'❌ Not posted: '+res.text.slice(0,300))}
   busy=false;
 }
@@ -285,14 +285,14 @@ function history_(){
 function keep(){
   if(busy)return;const c=calc();if(c.errors.length)return say(c.errors.join('\n'));
   dbPut(S.dbid,S.unknown?'unknown':'pending',{company:cfg.company,d:draft(),c});
-  const f=window.qFrom;reset();history_();say('Voucher saved');
-  window.qFrom=f;qNext(`💾 Bill save ho gaya, Tally mein bhejna baaki hai: ${c.party.name}, ₹${c.total.toFixed(2)}`);
+  const isNew=!S.dbid,type=S.type;reset();history_();say('Voucher saved');
+  if(isNew)vNext(type,`💾 Bill save ho gaya, Tally mein bhejna baaki hai: ${c.party.name}, ₹${c.total.toFixed(2)}`);
 }
 $('keep').onclick=keep;
 $('hq').oninput=$('hf').onchange=()=>history_();
 let mid=0;
 function money(r){
-  if(busy)return;const list=parseParties(cfg.parties);window.qFrom=false;
+  if(busy)return;const list=parseParties(cfg.parties);
   say('');['set','hist','steps'].forEach(i=>$(i).hidden=true);for(let i=1;i<=5;i++)$('s'+i).hidden=true;$('tools').hidden=$('jv').hidden=true;$('money').hidden=false;tab('navhome');
   opts($('mparty'),list);mid=r?r.id:0;const d=r?r.d:{type:'Receipt',mode:'Cash',date:today()};
   $('mtype').value=d.type;$('mmode').value=d.mode;$('mdate').value=d.date;$('mamt').value=r?r.c.total:'';$('mref').value=d.ref||'';$('mnote').value=d.narration||'';
@@ -304,10 +304,10 @@ async function saveMoney(post){
   if(!party||!(amt>0&&isFinite(amt))||!validDate($('mdate').value))return say('Select a party and enter a valid date and amount');
   const d={type:$('mtype').value,mode:$('mmode').value,date:$('mdate').value,ref:$('mref').value.trim(),narration:$('mnote').value.trim()};
   const id=+dbPut(mid,'pending',{company:cfg.company,d,c:{party,items:[],taxes:{},subtotal:amt,total:amt}});
-  const f=window.qFrom;history_();say('Voucher saved');if(post)await postMany(rows().filter(r=>+r.id===id));
+  const isNew=!mid;history_();say('Voucher saved');if(post)await postMany(rows().filter(r=>+r.id===id));
   const done=post&&rows().find(r=>+r.id===id)?.status==='posted';
   if(post&&!done)return; // not posted: stay on History so the reason stays visible
-  window.qFrom=f;qNext(`${done?'✅ Voucher ban gaya':'💾 Voucher save ho gaya'}: ${party.name}, ₹${amt.toFixed(2)}`);
+  if(isNew)vNext(d.type,`${done?'✅ Voucher ban gaya':'💾 Voucher save ho gaya'}: ${party.name}, ₹${amt.toFixed(2)}`);
 }
 $('navmoney').onclick=()=>money();$('msave').onclick=()=>saveMoney(false);$('mpost').onclick=()=>saveMoney(true);
 function editRow(r){
@@ -331,14 +331,6 @@ window.onRestore=text=>{try{
 reset();if(!cfg.company)settings();else sync(true);translate();
 
 $('share').onclick=()=>Android.sharePdf((S.type+' '+S.number).trim().replace(/[\\/]/g,'-'),'<style>body{margin:8px;font:13px sans-serif}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #ccc;padding:4px;text-align:right}td:first-child,th:first-child{text-align:left}h3{text-align:center}</style>'+$('final').innerHTML);
-let code='';
-$('scan').onclick=()=>Android.scan();
-window.onScan=c=>{
-  const st=parseItems(cfg.items),name=(cfg.barcodes||{})[c],i=st.findIndex(x=>x.name===name||x.name===c||x.aliases.includes(c));
-  if(i<0){code=c;return say('New barcode. Select its item once to link it.')}
-  $('item').value=String(i);$('item').onchange();say('');
-};
-$('item').addEventListener('change',()=>{const m=parseItems(cfg.items)[num($('item').value)];if(code&&m){cfg.barcodes={...cfg.barcodes,[code]:m.name};code='';store('cfg',cfg);say('Barcode linked')}});
 // make = id of a "create" button: show only that card. Without it: show only Reports.
 const fyStart=d=>(Number(d.slice(5,7))<4?d.slice(0,4)-1:Number(d.slice(0,4)))+'-04-01';
 // The report period as [from, to] in YYYYMMDD. An empty box means today / start of that financial year.
@@ -442,8 +434,8 @@ $('jsave').onclick=()=>{
   if(busy)return;const dr=field($('jdr').value),cr=field($('jcr').value),amt=r2(num($('jamt').value));
   if(!cfg.company||!dr||!cr||dr===cr||!(amt>0&&isFinite(amt))||!validDate($('jdate').value))return say('Enter company, two different ledgers, a valid date and amount');
   const d={type:$('jtype').value,dr,cr,date:$('jdate').value,ref:'',mode:'',narration:$('jnote').value.trim()};
-  dbPut(jid,'pending',{company:cfg.company,d,c:{party:{name:dr},items:[],taxes:{},subtotal:amt,total:amt}});const f=window.qFrom;history_();say('Voucher saved. Post it from this list.');
-  window.qFrom=f;qNext(`💾 Voucher save ho gaya, History se post karein: ₹${amt.toFixed(2)}`);
+  dbPut(jid,'pending',{company:cfg.company,d,c:{party:{name:dr},items:[],taxes:{},subtotal:amt,total:amt}});const isNew=!jid;history_();say('Voucher saved. Post it from this list.');
+  if(isNew)vNext(d.type,`💾 Voucher save ho gaya, History se post karein: ₹${amt.toFixed(2)}`);
 };
 let photoType='Purchase';
 window.onPhoto=b=>b?understand(b):say('Could not read the photo');
@@ -752,62 +744,11 @@ for(const el of [...document.querySelectorAll('input[type=date]')]){
   setInterval(()=>{if(el.value!==last){last=el.value;box.value=show(last);box.style.borderColor=''}},300);
 }
 
-// Write with finger or pen: a pad opens under the field, and the text goes where the mic's text would go
-let penMode=false,penTarget=null,pad=null;
-function voice(lang){if(!penMode)Android.listen(lang)}
-const PEN='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" style="vertical-align:middle;pointer-events:none"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/></svg>';
-function penButton(){const b=document.createElement('button');b.type='button';b.className='sec';b.innerHTML=PEN;b.setAttribute('aria-label','Write');return b}
-// The field itself becomes the writing area: it grows and a see-through layer on it takes the ink
-function openPad(host,target){
-  const again=pad&&pad.after===host;closePad();if(again)return;
-  const field=[...host.querySelectorAll('input,textarea')].find(x=>x.style.display!=='none'),height=field.style.height,position=host.style.position;
-  host.style.position='relative';field.style.height='120px';field.blur();
-  const box=document.createElement('span'),c=document.createElement('canvas'),close=document.createElement('button');
-  box.style.cssText='position:absolute;left:0;right:0;top:0;bottom:0;z-index:3';
-  const r=field.getBoundingClientRect(),h=host.getBoundingClientRect();
-  box.style.top=(r.top-h.top)+'px';box.style.height=(r.height||120)+'px';box.style.bottom='auto';
-  c.style.cssText='display:block;width:100%;height:100%;border:2px dashed var(--ink);border-radius:10px;box-sizing:border-box;background:rgba(255,255,255,.9);touch-action:none';
-  close.type='button';close.textContent='✕';close.setAttribute('aria-label','Close writing');
-  close.style.cssText='position:absolute;right:4px;top:4px;width:34px;height:34px;min-height:0;margin:0;padding:0;border:0;background:none;color:#102a43';
-  box.append(c,close);host.append(box);
-  box.onclick=e=>{e.preventDefault();e.stopPropagation()};
-  c.width=c.clientWidth||320;c.height=c.clientHeight||120;
-  const g=c.getContext&&c.getContext('2d');if(g){g.lineWidth=3;g.lineCap=g.lineJoin='round';g.strokeStyle='#102a43'}
-  let strokes=[],now=null,timer=0;const start=Date.now();
-  const point=e=>{const r=c.getBoundingClientRect();return[Math.round(e.clientX-r.left),Math.round(e.clientY-r.top),Date.now()-start]};
-  c.onpointerdown=e=>{e.preventDefault();clearTimeout(timer);c.setPointerCapture(e.pointerId);now=[point(e)];strokes.push(now);g.beginPath();g.moveTo(now[0][0],now[0][1])};
-  c.onpointermove=e=>{if(!now)return;const p=point(e);now.push(p);g.lineTo(p[0],p[1]);g.stroke()};
-  c.onpointerup=c.onpointercancel=()=>{if(!now)return;now=null;timer=setTimeout(()=>{penTarget=target;say('Reading...');Android.recognize(JSON.stringify(strokes))},1200)};
-  const wipe=()=>{clearTimeout(timer);strokes=[];now=null;g&&g.clearRect(0,0,c.width,c.height)};
-  close.onclick=e=>{e.preventDefault();e.stopPropagation();closePad()};
-  pad={after:host,box,wipe,restore:()=>{field.style.height=height;host.style.position=position}};
-}
-function closePad(){if(pad){pad.wipe();pad.box.remove();pad.restore();pad=null}}
-window.onInk=(text,error)=>{
-  if(!pad)return;
-  if(error||!text){pad.wipe();return say(error||'Could not read the writing')}
-  const el=penTarget;
-  if(el&&el.type==='number')text=text.replace(/[oO]/g,'0').replace(/[lI|]/g,'1').replace(/\s/g,'');
-  closePad();say('');micTarget=el;window.onSpeech(text);
-};
-// pen button beside every mic, inside the same box
-for(const mic of [...document.querySelectorAll('button[aria-label="Speak"],button[aria-label="Speak date"]')]){
-  const b=penButton(),wrap=mic.parentElement,input=wrap.querySelector('input,select,textarea');
-  const isDate=mic.getAttribute('aria-label')==='Speak date',right=isDate?112:(parseFloat(mic.style.right)||2)+38;
-  b.style.cssText=mic.style.cssText;b.style.right=right+'px';
-  wrap.append(b);mic.style.border=b.style.border='0';
-  const shown=isDate?input.nextElementSibling?.querySelector?.('input')||wrap.querySelector('input'):input;
-  shown.style.paddingRight=(right+42)+'px';
-  b.onclick=e=>{e.preventDefault();penMode=true;mic.onclick(e);penMode=false;const t=micTarget;micTarget=null;openPad(wrap,t)};
-}
-for(const id of ['vno','ref']){
-  const el=$(id),wrap=document.createElement('span'),b=penButton();
-  wrap.style.cssText='display:block;position:relative';el.before(wrap);wrap.append(el,b);el.style.paddingRight='44px';
-  b.style.cssText='position:absolute;right:2px;top:0;bottom:0;margin:auto 0;width:40px;height:36px;min-height:0;padding:0;background:none;border:0;color:var(--ink)';
-  b.onclick=e=>{e.preventDefault();openPad(wrap,el)};
-}
-{const b=penButton(),area=$('cmd'),wrap=document.createElement('span');b.innerHTML=PEN+' Write';
-  wrap.style.cssText='display:block';area.before(wrap);wrap.append(area);wrap.after(b);b.onclick=()=>openPad(wrap,null)}
+function voice(lang){Android.listen(lang)}
+// barcode links saved by older versions are deleted for good
+if(cfg.barcodes){delete cfg.barcodes;store('cfg',cfg)}
+try{localStorage.removeItem('barcodes')}catch(e){}
+for(const mic of document.querySelectorAll('button[aria-label="Speak"],button[aria-label="Speak date"]'))mic.style.border='0';
 
 // All groups and ledgers exactly as in the connected Tally company (view only, no delete)
 function drawLedgers(){
@@ -1030,8 +971,8 @@ for(const [ids,last] of [[['mamt','mref','mnote'],'mpost'],[['jdr','jcr','jamt',
 
 // Item grid like Tally: one item per row, a blank row is always ready, no "Add item" button
 const grid=document.createElement('div'),sugg=document.createElement('div'),entry=$('s3').firstElementChild;
-const scanBtn=$('scan'),gridCard=$('s3').children[1];
-entry.hidden=true;gridCard.prepend(grid);grid.after(scanBtn);
+const gridCard=$('s3').children[1];
+entry.hidden=true;gridCard.prepend(grid);
 const used=it=>it.item!==''||it.heard||String(it.qty??'')!=='';
 const showTotal=()=>{setTimeout(taxLines);const items=S.items.filter(used),c=items.length?compute({...draft(),items},cfg):null;$('total').textContent=c?c.total.toFixed(2):''};
 function addRow(it={item:''}){
@@ -1043,10 +984,10 @@ function addRow(it={item:''}){
   const touch=()=>{if(!S.items.includes(it))S.items.push(it)};
   item.value=name();for(const f of ['qty','rate','gst','disc'])box(f).value=it[f]??'';
   const choosePick=async k=>{
-    it.item=String(k);delete it.heard;item.value=stock[k].name;it.gst=box('gst').value=stock[k].gst;sugg.remove();touch();
-    if(code){cfg.barcodes={...cfg.barcodes,[code]:stock[k].name};code='';store('cfg',cfg)}
+    it.item=String(k);delete it.heard;item.value=stock[k].name;it.gst=box('gst').value=stock[k].gst;sugg.remove();touch();const guided=window.vPicked;
     go(box('qty'));
     it.rate=box('rate').value='';amount();
+    guided?.(row);
     const p=parseParties(cfg.parties)[num($('party').value)],found=p?await findRate(p,stock[k],S.type):'';
     if(found&&!box('rate').value&&it.item===String(k)){it.rate=box('rate').value=String(found);amount()}
   };
@@ -1117,39 +1058,25 @@ head.innerHTML=['Item','Qty','Rate','GST%','Disc%','Amt'].map((t,i)=>`<span${i==
 grid.before(head);
 const preview=$('gen').onclick;$('gen').onclick=()=>{prune();preview();if(step!==4)list()};
 for(const id of ['freight','fgst'])$(id).addEventListener('input',showTotal);
-const scanned=window.onScan;window.onScan=c=>{
-  $('item').value='';scanned(c);if($('item').value==='')return;
-  const k=$('item').value,blank=grid.lastChild.querySelector('input');$('item').value='';
-  if(grid.lastChild.querySelector('input').value)addRow();
-  blank.value=parseItems(cfg.items)[num(k)].name;blank.oninput();blank.value=parseItems(cfg.items)[num(k)].name;
-  const first=sugg.querySelector('button');if(first)first.click();
-};
-
-// Mic and handwriting for the item grid: they appear under the row and act on the green cell
+// Mic for the item grid: it appears under the row and act on the green cell
 let cell=null;
-const bar=document.createElement('div'),padHost=document.createElement('div'),padInput=document.createElement('input');
-padInput.readOnly=true;padInput.hidden=true;padInput.setAttribute('aria-label','Write here');padHost.append(padInput);
-// mic and pen sit inside the green box, which widens while it is in use
+const bar=document.createElement('div');
+// the mic sits inside the green box, which widens while it is in use
 const speakIcon=document.querySelector('button[aria-label="Speak"]').innerHTML;
 const icons=document.createElement('span');icons.style.cssText='position:absolute;display:flex;z-index:2';
 const icon=(label,html,fn)=>{const b=button('',fn);b.type='button';b.innerHTML=html;b.setAttribute('aria-label',label);b.style.cssText='width:28px;min-height:0;margin:0;padding:0;border:0;background:none;color:#052e16';b.onpointerdown=e=>e.preventDefault();return b};
-icons.append(
-  icon('Speak item field',speakIcon,()=>{closePad();micTarget=cell;voice('en-IN')}),
-  icon('Write item field',PEN,()=>{const t=cell;padInput.hidden=false;openPad(padHost,t)}));
-const scanIcon=icon('Scan barcode in item field','<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" aria-hidden="true"><path stroke-width="2" d="M3 5v14M7 5v14M17 5v14"/><path stroke-width="4" d="M11.5 5v14"/><path stroke-width="1" d="M14.5 5v14M21 5v14"/></svg>',()=>{closePad();scanBtn.click()});
-icons.append(scanIcon);scanBtn.style.display='none';
+icons.append(icon('Speak item field',speakIcon,()=>{micTarget=cell;voice('en-IN')}));
 const COLS=['minmax(0,1fr)','58px','52px','24px','68px'],FIELD=['name','qty','rate','gst','disc'];
 const widen=i=>{const c=[...COLS];if(i===1||i===2){c[i]='80px';c[4]='60px'}$('s3').style.setProperty('--cols',c.join(' '))};
 const clearCell=()=>{if(cell)cell.style.paddingRight='';icons.remove();widen(-1)};
 grid.addEventListener('focusin',e=>{
   if(!e.target.dataset.f)return;
-  if(e.target!==cell){closePad();if(cell)cell.style.paddingRight=''}
-  cell=e.target;const line=cell.closest('.gl'),row=line.parentNode;if(padHost.parentNode!==row)row.append(padHost);
-  widen(FIELD.indexOf(cell.dataset.f));line.style.position='relative';line.append(icons);const isItem=cell.dataset.f==='name',w=isItem?85:57;scanIcon.style.display=isItem?'':'none';cell.style.paddingRight=(w+1)+'px';if(isItem&&sugg.isConnected)sugg.style.width=cell.offsetWidth+'px';
+  if(e.target!==cell&&cell)cell.style.paddingRight=''
+  cell=e.target;const line=cell.closest('.gl'),row=line.parentNode;
+  widen(FIELD.indexOf(cell.dataset.f));line.style.position='relative';line.append(icons);const isItem=cell.dataset.f==='name',w=29;cell.style.paddingRight=(w+1)+'px';if(isItem&&sugg.isConnected)sugg.style.width=cell.offsetWidth+'px';
   icons.style.left=(cell.offsetLeft+cell.offsetWidth-w)+'px';icons.style.top=cell.offsetTop+'px';icons.style.height=cell.offsetHeight+'px';
 });
-grid.addEventListener('focusout',()=>setTimeout(()=>{if(!pad&&!grid.contains(document.activeElement))clearCell()},200));
-const shut=closePad;closePad=()=>{shut();padInput.hidden=true};
+grid.addEventListener('focusout',()=>setTimeout(()=>{if(!grid.contains(document.activeElement))clearCell()},200));
 const fillOther=fill;
 fill=(el,said)=>{
   if(!el.dataset?.f||!grid.contains(el))return fillOther(el,said);
@@ -1406,7 +1333,7 @@ const screenNow=()=>vchScreens.find(x=>!x.hidden);
 const fieldsOf=s=>[...s.querySelectorAll('input,select')].filter(x=>x.offsetParent&&!x.readOnly&&x.type!=='checkbox'&&!blankCell(x));
 function openVoucher(t,keyboard){
   if(busy||!$('modal').hidden)return;
-  $('picker').hidden=true;$('lview').hidden=true;$('iview').hidden=true;document.querySelector('#mform')?.setAttribute('hidden','');drawer(false);closePad();document.activeElement?.blur?.();
+  $('picker').hidden=true;$('lview').hidden=true;$('iview').hidden=true;document.querySelector('#mform')?.setAttribute('hidden','');drawer(false);document.activeElement?.blur?.();
   let first;
   if(TYPES.includes(t)){
     if(step===5)reset();if(S.type!==t)transcript='';choose(t);list();first=$('fparty');
@@ -1632,387 +1559,16 @@ const tick=()=>{const d=new Date(),a=d.toLocaleDateString('en-GB',{weekday:'shor
   for(const c of clocks)c.textContent=a+'\n'+b};
 tick();setInterval(tick,1000);
 
-// Quick Bill: first screen, make any voucher by writing, scanning or speaking
-const quick=el('div'),qs=el('style');quick.id='quick';quick.hidden=true;
-qs.textContent=`#quick{position:fixed;inset:0;z-index:4;background:var(--tint);color:#111;display:flex;flex-direction:column;overflow:auto;color-scheme:light}
-#quick .qbar{display:flex;gap:8px;align-items:center;background:var(--pri);color:#fff;padding:calc(10px + env(safe-area-inset-top,0px)) 10px 10px}#quick .qbar b{flex:1}
-#quick button{width:auto;min-height:0;margin:0;padding:11px 8px;border:1px solid var(--pri);border-radius:10px;background:#fff;color:var(--pri);font-weight:700;font-size:13px}
-#quick button.on{background:var(--pri);color:#fff}#quick .qbar button{padding:4px 14px;border-color:#fff;background:none;color:#fff;border-radius:99px}
-#quick .qrow{display:flex;gap:6px;padding:8px;flex-wrap:wrap}#quick .qrow.three button,#quick .qrow.one button{flex:1}
-#quick textarea,#quick input{margin:0 8px;width:calc(100% - 16px);background:#fff;color:#111;border:1px solid var(--pri);border-radius:10px;padding:10px}
-#quick textarea{min-height:230px;flex:none;font-size:18px}#quick p{margin:6px 10px;color:#b42318}#quick .qsug{display:flex;flex-direction:column;margin:0 8px;max-height:180px;overflow:auto;flex:none}
-#quick .qsug button{text-align:left;border-radius:0}#quick .qfmt{margin:6px 8px 0;padding:8px 10px;flex:none;background:#fff;border:1px dashed var(--pri);border-radius:10px;font-size:13px}#quick .qfmt b{color:var(--pri)}#quick .qfmt div{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-top:1px solid #eee}#quick .qfmt code{font-weight:700;text-align:right}@media print{#quick{display:none!important}}`;
-const QT=[['Sales','Sale'],['Purchase','Purchase'],['Debit Note','Debit Note'],['Credit Note','Credit Note'],['Sales Order','Sale Order'],['Purchase Order','Pur. Order'],['Receipt','Receipt'],['Payment','Payment'],['Contra','Contra'],['Journal','Journal']];
-quick.innerHTML='<div class="qbar"><b>Quick Bill</b><span class="clock"></span><button type="button">Skip ›</button></div><div class="qrow"></div><textarea aria-label="Bill"></textarea><input placeholder="Search party or item (name or code)" aria-label="Add party or item"><div class="qsug"></div><p role="status"></p><div style="flex:1"></div><div class="qrow three"></div><div class="qrow one"></div>';
-document.head.append(qs);document.body.append(quick);
-const [qTypes,qThree,qOne]=quick.querySelectorAll('.qrow'),qText=quick.querySelector('textarea'),qItem=quick.querySelector('input'),qSug=quick.querySelector('.qsug'),qMsg=quick.querySelector('p');
-clocks.push(quick.querySelector('.clock'));tick();
-let qType='Sales',writing=false;
-const qBtn=(box,label,fn,html)=>{const b=el('button','',label);b.type='button';if(html)b.innerHTML=html+' '+label;b.onclick=fn;box.append(b);return b};
-const qLine=t=>{qText.value=(qText.value.trim()?qText.value.trim()+'\n':'')+t};
-function qPick(t){
-  qType=t;quick.style.setProperty('--pri',{Sales:'#0f7b5f','Sales Order':'#0f7b5f',Purchase:'#5b3fb5','Purchase Order':'#5b3fb5','Credit Note':'#8e3b6e','Debit Note':'#9a5800',Receipt:'#0b7285',Payment:'#b0413e',Contra:'#5f6b1f',Journal:'#46505c'}[t]);quick.style.setProperty('--tint',TINT[t.replace(' Order','')]);[...qTypes.children].forEach((b,i)=>b.classList.toggle('on',QT[i][0]===t));
-  qText.placeholder=isMoney(t)?'One entry per line:\nSharma Traders\n5000':'One entry per line:\nSharma Traders\nkeyboard 10 x 500\nfreight 100';
-  qSug.innerHTML=qPSug.innerHTML='';qLast.clear();qParty.value=qItem.value='';
-  qExtraShow(t);qPF.host.hidden=t==='Contra'||t==='Journal';qPF.row.style.justifyContent=qPF.host.hidden?'flex-end':'';qIF.row.style.display=isMoney(t)?'none':'';
-  
-  qFormat(t);
-}
-for(const [t,label] of QT)qBtn(qTypes,label,()=>qPick(t));
-const qWrap=el('div');qWrap.style.cssText='display:block';qText.before(qWrap);qWrap.append(qText);
-// what to write on each line, shown faintly inside the empty box
-function qFormat(t){
-  const c=qCodes(),pc=Object.values(c.party)[0],ic=Object.values(c.item)[0];
-  const lines=t==='Contra'||t==='Journal'?['Write only the amount:','5000']
-    :isMoney(t)?['One entry per line:','Sharma Traders   (party)','5000   (amount)']
-    :['One entry per line:','Sharma Traders   (party)','keyboard 10 x 500   (item qty x rate)','mouse 5   (without rate)','freight 100   (expense)'];
-  if(t!=='Contra'&&t!=='Journal'){
-    if(pc)lines.push('Party code: '+pc);
-    if(ic&&!isMoney(t))lines.push('Item code: '+ic+' 10 x 500');
-  }
-  qText.placeholder=lines.join('\n');
-}
-const qWrite=()=>{closePad();writing=true;openPad(qWrap,null)};
-qBtn(qThree,'Write',qWrite,PEN);
-qBtn(qThree,'Scan',()=>{writing=false;closePad();$('scan').click()},'▥');
-qBtn(qThree,'Speak',()=>{writing=false;closePad();micTarget=null;voice(cfg.lang)},speakIcon);
-const qPhotos=el('div');qPhotos.className='qrow three';qThree.after(qPhotos);
-let qReading=false;
-const qShot=fn=>{if(qReading)return;if(!cfg.gemini.trim())return qMsg.textContent='Photo reading needs a Gemini API key in Settings (press Skip, then Settings).';writing=false;closePad();qMsg.textContent='';fn()};
-qBtn(qPhotos,'📷 Camera',()=>qShot(()=>Android.takePhoto()));
-qBtn(qPhotos,'🖼 Gallery',()=>qShot(()=>Android.pickPhoto()));
-// turn the AI answer into the same line format the user types
-function qPhotoLines(p,t){
-  const s=v=>String(v??'').replace(/[\r\n]+/g,' ').trim(),n=v=>{const x=s(v).replace(/[,₹\s]/g,'');return /^\d+(\.\d+)?$/.test(x)&&Number(x)>0?x:''};
-  const out=[];
-  if(t!=='Contra'&&t!=='Journal'&&s(p.party))out.push(s(p.party));
-  if(isMoney(t)){if(n(p.amount))out.push(n(p.amount));return out}
-  for(const i of Array.isArray(p.items)?p.items:[]){
-    if(!s(i.name))continue;const q=n(i.qty),r=n(i.rate);
-    out.push(s(i.name)+(q?' '+q+(r?' x '+r:''):r?' @'+r:''));
-  }
-  for(const e of Array.isArray(p.expenses)?p.expenses:[])if(s(e.name)&&n(e.amount))out.push(s(e.name)+' '+n(e.amount));
-  return out;
-}
-async function qReadPhoto(img){
-  const t=qType;qReading=true;qMsg.textContent='Reading the photo...';
-  const prompt=`Read this photo of a bill or handwritten slip for a ${t} voucher. It may be in Hindi or English. Reply with JSON only:
-{"party":"","amount":null,"items":[{"name":"","qty":null,"rate":null}],"expenses":[{"name":"","amount":null}]}
-party is the other business or person. rate is per unit without tax. amount is the total money, for receipt or payment. expenses are only freight, labour or packing; never tax or total lines. Write names in Roman letters. Never guess: unreadable or missing means null or "".`;
-  try{
-    const res=await http(`https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:generateContent`,{'Content-Type':'application/json','x-goog-api-key':cfg.gemini.trim()},JSON.stringify({contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:img}}]}],generationConfig:{responseMimeType:'application/json'}}));
-    if(res.status!==200)throw new Error('AI error '+res.status+'. Check internet and the API key.');
-    const lines=qPhotoLines(JSON.parse(JSON.parse(res.text).candidates[0].content.parts[0].text),t);
-    if(t!==qType)throw new Error('Voucher type changed. Take the photo again.');
-    if(!lines.length)throw new Error('Nothing could be read. Take a clearer photo.');
-    qLine(lines.join('\n'));qMsg.textContent='Check every line, fill any missing quantity, then press Create Invoice.';
-  }catch(e){qMsg.textContent=e.message}
-  qReading=false;
-}
-const qPhoto=window.onPhoto;
-window.onPhoto=b=>{if(quick.hidden)return qPhoto(b);if(!b)return qMsg.textContent='Could not read the photo';qReadPhoto(b)};
-qBtn(qOne,'Clear',()=>{qText.value='';qMsg.textContent='';closePad()});
-qBtn(qOne,'Make bill',()=>qBuild(),'').classList.add('on');
-quick.querySelector('.qbar button').onclick=()=>qClose();
-function openQuick(){if(busy)return;reset();qExtraReset();quick.hidden=false;qMsg.textContent='';qCodes();qPick(qType)}
-function qClose(){closePad();writing=false;quick.hidden=true;document.body.dataset.type=S.type}
-// party and item each have their own search box (name or code)
-const qParty=el('input'),qPSug=el('div');qPSug.className='qsug qpsug';
-qParty.placeholder='Party name or code';qParty.setAttribute('aria-label','Search party');qParty.style.marginBottom='0';
-qItem.before(qParty,qPSug);
-qItem.placeholder='Item name or code';qItem.setAttribute('aria-label','Add item');
-// only one party in a bill: the chosen one replaces any party line and goes on top
-function qSetParty(x){
-  if(!qGoods()){qParty.value=x.name;return}
-  if(qGoods()){qParty.value=x.name;qWriteText();return qFit()} // the typed search words never become an item line
-  const parties=parseParties(cfg.parties);
-  const others=qText.value.split('\n').map(l=>l.trim()).filter(l=>l&&qCode(l)?.kind!=='party'&&match(l,parties)<0);
-  qText.value=[x.name,...others].join('\n');
-}
-for(const [box,sug,kind,pick] of [[qParty,qPSug,'party',qSetParty],[qItem,qSug,'item',x=>qLine(x.name+' 1')]]){
-  const draw=()=>{
-    sug.innerHTML='';
-    const codes=qCodes()[kind],all=qNames(kind).map(name=>({name,code:codes[name]}));
-    const list=wordSearch(box.value.trim(),all.map((x,i)=>({text:x.name,value:i}))).slice(0,20).map(o=>all[o.value]);
-    const choose=x=>{if(box===qItem&&qGoods())return qAddItem(x.name);pick(x);if(box!==qParty)box.value='';sug.innerHTML='';qLast.delete(box);box.blur()};
-    qLast.set(box,{list,choose}); // kept so a spoken number can pick from it
-    list.forEach((x,i)=>{qBtn(sug,(i+1)+'.  '+withCode(x.name),()=>choose(x)).onpointerdown=e=>e.preventDefault()});
-  };
-  box.autocomplete='off';box.oninput=box.onfocus=draw;box.onblur=()=>setTimeout(()=>{sug.innerHTML=''},200);
-}
-// symbol buttons sit beside the party and item boxes; only Create Invoice stays at the bottom
-let qBox=null; // the search box waiting for spoken or written words
-qs.textContent+=`#quick .qfield{display:flex;gap:3px;margin:0 8px 6px;flex:none;align-items:center}#quick .qhost{flex:1;min-width:0}
-#quick .qfield{gap:0;background:#fff;border:1px solid var(--pri);border-radius:10px;padding-right:3px}#quick .qfield input{width:100%;margin:0;min-width:0;border:0;background:transparent}#quick .qfield button{flex:none;width:32px;height:40px;padding:0;font-size:16px;border:0;background:transparent}#quick textarea::placeholder{color:#9aa5b1;font-size:15px;line-height:1.55}
-#quick .qmake{display:flex;flex:none;position:sticky;bottom:0;background:var(--tint);padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}#quick .qmake button{flex:1;font-size:16px;padding:12px}`;
-const qOld=[...qThree.children,...qPhotos.children,...qOne.children]; // write, scan, speak, camera, gallery, clear, make
-const qIcon=(b,icon,label)=>{b.innerHTML=icon;b.title=label;b.setAttribute('aria-label',label);return b};
-const qRowFor=(input,kind)=>{
-  const row=el('div'),host=el('div');row.className='qfield';host.className='qhost';input.before(row);host.append(input);row.append(host);
-  const speak=qIcon(el('button'),speakIcon,'Speak '+kind);speak.type='button';
-  speak.onclick=()=>{closePad();writing=false;micTarget=null;const search=!host.hidden;qBox=search?input:null;voice(search?'en-IN':cfg.lang)}; // en-IN: names come in English letters
-  row.append(speak);return{row,host};
-};
-const qPF=qRowFor(qParty,'party'),qIF=qRowFor(qItem,'item');
-const qCam=qIcon(qOld[3],'📷','Camera'),qGal=qIcon(qOld[4],'🖼','Gallery');
-qIF.row.append(qIcon(qOld[1],'▥','Scan barcode'));
-const qClear=qIcon(qOld[5],'✕','Clear bill');// colour picture symbols: drawn here so they look the same on every phone
-const qArt=body=>'<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" style="display:block;margin:auto;pointer-events:none">'+body+'</svg>';
-qGal.innerHTML=qArt('<rect x="2" y="3.5" width="20" height="17" rx="3" fill="#4fc3f7"/><circle cx="8" cy="9" r="2.4" fill="#ffd54f"/><path d="M2 18l6-6 4 4 4-5 6 7a3 3 0 0 1-3 2.5H5A3 3 0 0 1 2 18z" fill="#43a047"/><rect x="2" y="3.5" width="20" height="17" rx="3" fill="none" stroke="#1565c0" stroke-width="1.5"/>');
-qCam.innerHTML=qArt('<path d="M8 4h8l1.6 3H6.4z" fill="#546e7a"/><rect x="2" y="6.5" width="20" height="14" rx="3" fill="#607d8b"/><circle cx="12" cy="13.5" r="5" fill="#fff"/><circle cx="12" cy="13.5" r="3.4" fill="#1e88e5"/><circle cx="18.5" cy="9.5" r="1.3" fill="#ffca28"/>');
-qClear.innerHTML=qArt('<circle cx="12" cy="12" r="10" fill="#e53935"/><path d="M8 8l8 8M16 8l-8 8" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>');
-qOld[1].innerHTML=qArt('<rect x="2" y="4" width="20" height="16" rx="3" fill="#fff3e0" stroke="#fb8c00" stroke-width="1.5"/><path d="M6 8v8M9 8v8M11 8v8M14 8v8M16.5 8v8M18 8v8" stroke="#263238" stroke-width="1.2"/><path d="M4 12h16" stroke="#e53935" stroke-width="1.6"/>');
-for(const b of [qPF,qIF].map(f=>f.row.querySelector('[aria-label^="Speak"]')))b.innerHTML=qArt(MIC_ART);
-// camera, gallery and clear sit inside the bill box, top right
-const qTools=el('div');qTools.className='qtools';qTools.append(qCam,qGal,qClear);qWrap.append(qTools);
-qs.textContent+=`#quick .qtools{position:absolute;top:4px;right:12px;display:flex;gap:2px}#quick .qtools button{width:36px;height:36px;padding:0;font-size:17px;border:0;background:transparent}#quick textarea:not(:placeholder-shown){padding-right:120px}`;
-qWrap.style.cssText='display:block;position:relative;flex:none';
-const qMake=el('div');qMake.className='qmake';qOld[6].textContent='Create Invoice';qMake.append(qOld[6]);
-qOne.after(qMake);qThree.remove();qPhotos.remove();qOne.remove();
-// "2", "number two" or "do" spoken while a numbered list is shown
+// Small helpers for voice, lists and icons
+const qs=el('style');document.head.append(qs);
 const qWords={one:1,won:1,ek:1,two:2,to:2,too:2,do:2,three:3,teen:3,four:4,for:4,char:4,chaar:4,five:5,paanch:5,panch:5,six:6,chhe:6,seven:7,saat:7,eight:8,aath:8,nine:9,nau:9,ten:10,das:10,
   eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20};
 function qNumber(text){
   const t=text.toLowerCase().replace(/[.#]/g,' ').trim().replace(/^(number|no|num|nambar)\s+/,'').trim();
   return /^\d{1,2}$/.test(t)?Number(t):qWords[t]||0;
 }
-const qLast=new Map();
-// words spoken or written for a box: show them there and open the matching list
-function qHeard(box,text){
-  const n=qNumber(text),last=qLast.get(box);
-  if(n&&last&&n<=last.list.length){qMsg.textContent='';return last.choose(last.list[n-1])}
-  box.value=text.trim().replace(/\.$/,'');box.oninput();
-  const sug=box===qParty?qPSug:qSug;
-  qMsg.textContent=sug.children.length?'':'Nothing found for "'+box.value+'". Say it again or type.';
-}
-
-// a typed code turns into the name once its line is complete (Enter, or leaving the box)
-function qNamed(all){
-  const lines=qText.value.split('\n');
-  qText.value=lines.map((l,i)=>{
-    if(!all&&i===lines.length-1)return l;
-    const c=qCode(l.trim());return c&&!qProblem(c)?(c.name+' '+c.rest).trim():l;
-  }).join('\n');
-}
-qText.addEventListener('change',()=>qNamed(true));
-qText.addEventListener('input',e=>{if(e.inputType==='insertLineBreak'&&qText.selectionStart===qText.value.length)qNamed(false)});
-
-// written and spoken text is added line by line
-const qSpeech=window.onSpeech;
-window.onSpeech=t=>{const box=qBox;qBox=null;if(quick.hidden||micTarget)return qSpeech(t);if(box)return qHeard(box,t);qLine(t);if(writing)setTimeout(qWrite,100)};
-const qScan=window.onScan;
-window.onScan=code=>{
-  if(quick.hidden)return qScan(code);
-  const name=(cfg.barcodes||{})[code];
-  if(!name)return qMsg.textContent='This barcode is not linked to any item. Scan it once on the voucher screen and choose the item.';
-  const lines=qText.value.split('\n').filter(Boolean),i=lines.findIndex(l=>l.startsWith(name+' ')&&/^\d+$/.test(l.slice(name.length+1)));
-  if(i<0)lines.push(name+' 1');else lines[i]=name+' '+(Number(lines[i].slice(name.length+1))+1);
-  qText.value=lines.join('\n');qMsg.textContent='';
-};
-// Party and item codes come only from the alias given in Tally
 const qNames=k=>(k==='party'?parseParties(cfg.parties):parseItems(cfg.items)).map(x=>x.name);
-function qCodes(){
-  const t=cfg.tcodes||{},c={party:{},item:{}};
-  for(const k of ['party','item'])for(const name of qNames(k))if(Object.prototype.hasOwnProperty.call(t[k]||{},name))c[k][name]=t[k][name];
-  return c;
-}
-// a line that starts with a code: {kind,code,index,rest}; index -1 if no such code; null if not a code
-function qCode(line){
-  const m=line.match(/^([a-z]{1,4})\s?-?\s?(\d{1,6})(?=$|\s)(.*)$/i);if(!m)return null;
-  const code=(m[1]+m[2]).toUpperCase(),codes=qCodes();
-  if(match(line,parseParties(cfg.parties))>=0||match(line,parseItems(cfg.items))>=0)return null;
-  for(const k of ['party','item']){
-    const names=qNames(k),i=names.findIndex(n=>codes[k][n]===code);
-    if(i>=0)return{kind:k,code,index:i,name:names[i],rest:m[3].trim()};
-  }
-  const prefixes=Object.values(codes).flatMap(o=>Object.values(o)).map(v=>v.replace(/\d+$/,''));
-  return prefixes.includes(m[1].toUpperCase())?{code,index:-1,rest:m[3].trim()}:null;
-}
-const qQty=/^(\d+(?:\.\d+)?)(?:\s*(?:x|×|\*|@)\s*(\d+(?:\.\d+)?))?$/i;
-// what is wrong with a code line, or ''
-function qProblem(c){
-  if(c.index<0)return c.code+': no such code';
-  if(c.kind==='party')return c.rest?c.code+' is a party: write only the code on its line':'';
-  if(isMoney(qType))return c.code+' is an item: not used in '+qType;
-  return qQty.test(c.rest)?'':c.code+' '+c.name+': write quantity, like '+c.code+' 10 x 500';
-}
-
 const EXP=[[/^(bhada|bhara|freight|cartage|transport)/i,/freight|cartage|bhada|transport/i],[/^(mazdoori|mazduri|labou?r|palledari)/i,/mazdoo?ri|labou?r|palledari/i],[/^(packing)/i,/packing/i]];
-function qParse(){
-  const parties=parseParties(cfg.parties),stock=parseItems(cfg.items),out={party:-1,items:[],exp:[],amount:'',rest:[]};
-  for(const line of qText.value.split('\n').map(x=>x.trim()).filter(Boolean)){
-    const c=qCode(line);
-    if(c){
-      if(c.kind==='party'){if(out.party<0)out.party=c.index;else out.rest.push(c.name)}
-      else{const q=c.rest.match(qQty);out.items.push({heard:c.name,item:String(c.index),qty:q[1],rate:q[2]||'',gst:stock[c.index].gst??''})}
-      continue;
-    }
-    let m;const e=EXP.find(x=>x[0].test(line));
-    if(e&&(m=line.match(/^\D+?\s*(\d+(?:\.\d+)?)$/))){
-      const led=(cfg.ledgers||[]).map(l=>l[0]).find(n=>e[1].test(n))||(e===EXP[0]?cfg.freightLedger:'');
-      out.exp.push({ledger:led||'',amount:m[1],withGst:true,gst:''});
-    }else if(isMoney(qType)&&(m=line.match(/^(?:rs\.?|₹)?\s*(\d+(?:\.\d+)?)$/i)))out.amount=m[1];
-    else if(!isMoney(qType)&&(m=line.match(/^(.*?\D)\s+(\d+(?:\.\d+)?)(?:\s*(?:x|×|\*|@)\s*(\d+(?:\.\d+)?))?$/i))){
-      const name=m[1].trim(),k=match(name,stock);out.items.push({heard:name,item:k<0?'':String(k),qty:m[2],rate:m[3]||'',gst:stock[k]?.gst??''});
-    }else{const i=match(line,parties);if(i>=0&&out.party<0)out.party=i;else out.rest.push(line)}
-  }
-  return out;
-}
-async function qBuild(){
-  if(qReading)return qMsg.textContent='Please wait, the photo is still being read.';
-  if(!qText.value.trim())return qMsg.textContent='First write, speak or choose an item.';
-  closePad();writing=false;
-  const bad=qText.value.split('\n').map(x=>qCode(x.trim())).filter(Boolean).map(qProblem).find(Boolean);
-  if(bad){return qMsg.textContent=bad}
-  const noQty=qGridProblem();if(noQty)return qMsg.textContent=noQty;
-  const p=qParse(),t=qType,found=isMoney(t)?p.amount:p.items.length;
-  if(!found||p.rest.length){ // free sentence: ask the AI
-    $('cmd').value=(QT.find(x=>x[0]===t)[1])+' voucher: '+qText.value.split('\n').map(l=>{const c=qCode(l.trim());return c?c.name+' '+c.rest:l}).join(', ');
-    qClose();const before=S,x=qExtra(t);await understand();
-    if(S!==before){if(x.date!==today())$('date').value=$('mdate').value=$('jdate').value=x.date;if(x.vno)$('vno').value=x.vno;if(x.exp.length){S.exp=[...(S.exp||[]),...x.exp]}list()}
-    return;
-  }
-  const x=qExtra(t);
-  quick.hidden=true;
-  if(t==='Contra'||t==='Journal'){journal();$('jtype').value=t;$('jamt').value=p.amount;$('jdate').value=x.date}
-  else if(isMoney(t)){money();$('mtype').value=t;$('mparty').value=p.party<0?'':String(p.party);$('mamt').value=p.amount;$('mdate').value=x.date}
-  else{
-    reset();$('date').value=x.date;$('vno').value=x.vno;$('party').value=p.party<0?'':String(p.party);S.type=t;S.items=p.items;S.exp=[...p.exp,...x.exp];list();choose(t);
-  }
-  if(p.party<0&&t!=='Contra'&&t!=='Journal')say('Choose the party');
-}
-// invoice number, date and expense boxes, styled like the party and item boxes
-qs.textContent+=`#quick .qfield>span{flex:none;padding-left:10px;font-size:12px;color:var(--pri);font-weight:700}#quick .qfield input,#quick .qfield select{height:40px}#quick .qfield select{flex:1;min-width:0;width:auto;margin:0;padding:0 6px;border:0;background:transparent}#quick .qfield input.qamt{width:96px;flex:none;text-align:right}#quick .qpair{display:flex;flex:none;margin:0 8px}#quick .qpair .qfield{flex:1;min-width:0;margin:0 0 6px}#quick .qpair .qfield+.qfield{margin-left:6px}`;
-const qBox2=(label,...parts)=>{const d=el('div'),n=el('span','',label);d.className='qfield';d.append(n,...parts);return d};
-const qNo=el('input'),qDate=el('input'),qExps=el('div'),qPair=el('div');
-qNo.placeholder='Auto';qNo.autocomplete='off';qNo.setAttribute('aria-label','Invoice number');
-qDate.type='date';qDate.setAttribute('aria-label','Date');
-const qNoBox=qBox2('Inv. No.',qNo);qPair.className='qpair';qPair.append(qNoBox,qBox2('Date',qDate));
-qParty.closest('.qfield').before(qPair);qSug.after(qExps);qExps.style.cssText='display:block;flex:none';
-function qExpRow(){
-  const led=el('select'),amt=el('input'),btn=el('button'),first=!qExps.children.length;
-  const names=expNames();
-  for(const n of ['',...names]){const o=el('option','',n||'Exp ledger');o.value=n;led.append(o)}
-  led.setAttribute('aria-label','Expense ledger');amt.className='qamt';amt.type='number';amt.step='any';amt.inputMode='decimal';amt.placeholder='Amount';amt.setAttribute('aria-label','Expense amount');
-  const row=qBox2('Exp',led,amt,btn);
-  btn.type='button';btn.textContent=first?'＋':'✕';btn.setAttribute('aria-label',first?'Add another expense':'Remove expense');
-  btn.onclick=()=>first?qExpRow():row.remove();
-  qExps.append(row);
-}
-function qExtraReset(){qNo.value='';qDate.value=today();qExps.innerHTML='';qExpRow()}
-function qExtraShow(t){qGridDraw(t);const goods=!isMoney(t);qNoBox.style.display=goods?'':'none';qExps.style.display=goods?'block':'none'}
-function qExtra(t){
-  const goods=!isMoney(t);
-  return{date:qDate.value||today(),vno:goods?qNo.value.trim():'',exp:!goods?[]:[...qExps.children].map(r=>({ledger:r.querySelector('select').value,amount:r.querySelector('input[type=number]').value,withGst:true,gst:''})).filter(e=>Number(e.amount)>0)};
-}
-{const clear=qClear.onclick;qClear.onclick=e=>{clear(e);qExtraReset()}}
-// party and item boxes side by side; their lists open below at full width
-const qNamePair=el('div');qNamePair.className='qpair';qPF.row.before(qNamePair);qNamePair.append(qPF.row,qIF.row);qNamePair.after(qPSug,qSug);
-qParty.placeholder='Party / code';qItem.placeholder='Item / code';
-
-// The bill box as a table: party on top, then Item | Qty | Rate | Amount and a total.
-// The hidden text box still holds the lines, so photo, speech, search and Create Invoice work unchanged.
-qs.textContent+=`#quick .qgrid{flex:none;margin:0 8px 6px;background:#fff;border:1px solid var(--pri);border-radius:10px;overflow:hidden}
-#quick .qgrid input{width:100%;min-width:0;margin:0;border:0;border-radius:0;background:transparent;padding:0 6px;height:34px;font-size:14px}
-#quick .qgrid .qtop{height:44px;padding-right:126px;border-bottom:1px solid var(--pri);display:flex;align-items:center}#quick .qgrid .qtop input{font-weight:700}
-#quick .qgrid .qr{display:grid;grid-template-columns:minmax(0,1fr) 52px 72px 78px;border-bottom:1px solid #e3e8ee}
-#quick .qgrid .qr>*+*{border-left:1px solid var(--pri);text-align:right}#quick .qgrid .qr b{font-size:12px;padding:5px 6px;color:var(--pri)}
-#quick .qgrid .qr span{font-size:14px;padding:7px 6px;overflow:hidden}#quick .qgrid .qhead,#quick .qgrid .qtot{border-bottom:1px solid var(--pri)}
-#quick .qgrid .qtot{border-top:1px solid var(--pri);border-bottom:0}#quick .qgrid .qtot b{font-size:14px}#quick .qgrid .qbody{max-height:240px;overflow:auto}
-#quick .qtools{top:3px;right:4px}
-#quick .qgrid .qtop{height:auto;padding:40px 0 0}#quick .qgrid .qtop input{height:38px;border-top:1px solid #e3e8ee}
-#quick .qgrid .qtop>input{flex:none;width:78px;border-left:1px solid var(--pri);font-weight:400;font-size:13px}
-#quick .qgrid .qtop>input[type=date]{width:102px;padding:0 3px}
-#quick .qgrid .qtop .qfield{flex:1;min-width:0;margin:0;border:0;border-top:1px solid #e3e8ee;border-radius:0;padding:0}
-#quick .qgrid .qtop .qfield input{border-top:0}#quick .qgrid .qtop .qfield button{width:28px;height:38px}
-#quick .qgrid{position:relative}
-#quick .qgrid .qpsug{position:absolute;left:0;right:0;top:79px;z-index:5;margin:0;border:0;max-height:220px;overflow:auto;background:#fff;box-shadow:0 8px 14px rgba(0,0,0,.14)}
-#quick .qpsug{border:0}#quick .qpsug button{border:0;outline:0;background:#fff;border-radius:0}
-#quick .qgrid .qtop input:focus,#quick .qgrid .qtop input:focus-visible{outline:0;box-shadow:none;border-color:#e3e8ee}`;
-const qGrid=el('div'),qTop=el('div'),qHead=el('div'),qBody=el('div'),qTot=el('div'),qSum=el('span'),qQtySum=el('span');
-qGrid.className='qgrid';qTop.className='qtop';qHead.className='qr qhead';qBody.className='qbody';qTot.className='qr qtot';
-qHead.append(el('b','','Item'),el('b','','Qty'),el('b','','Rate'),el('b','','Amount'));
-qTot.append(el('b','','Total (before GST)'),qQtySum,el('span'),qSum);
-qGrid.append(qTop,qHead,qBody,qTot);qText.before(qGrid);
-const qDateBox=qPair.lastChild;
-const qNative=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');
-const qGoods=()=>!isMoney(qType),qRowsNow=()=>[...qBody.children].map(r=>r.q);
-function qAmounts(){
-  let sum=0,qty=0;
-  for(const q of qRowsNow()){
-    const a=q.exp?Number(q.amt.value):Number(q.qty.value)*Number(q.rate.value);
-    if(!q.exp){q.amt.value=a>0?a.toFixed(2):'';qty+=Number(q.qty.value)||0}
-    sum+=a||0;
-  }
-  for(const i of qExps.querySelectorAll('input[type=number]'))sum+=Number(i.value)||0;
-  qQtySum.textContent=qty||'';qSum.textContent=sum?sum.toFixed(2):'';
-}
-const qExpName=n=>EXP.some(x=>x[0].test(n));
-function qWriteText(){ // table -> lines
-  const lines=qParty.value.trim()?[qParty.value.trim()]:[];
-  for(const q of qRowsNow()){
-    const n=q.name.value.trim(),a=q.amt.value.trim(),qty=q.qty.value.trim(),rate=q.rate.value.trim();
-    if(!n)continue;
-    lines.push(q.exp?n+(a?' '+a:''):n+(qty?' '+qty+(rate?' x '+rate:''):rate?' @'+rate:''));
-  }
-  qNative.set.call(qText,lines.join('\n'));
-}
-function qAddRow(d={}){
-  const row=el('div'),q={},first=!qBody.children.length;row.className='qr';row.q=q;
-  for(const [k,label] of [['name','Item'],['qty','Quantity'],['rate','Rate'],['amt','Amount']]){
-    const i=q[k]=el('input');i.value=d[k]??'';i.autocomplete='off';i.setAttribute('aria-label',label);
-    if(k!=='name')i.inputMode='decimal';
-    if(false)i.placeholder={name:'keyboard',qty:'10',rate:'500',amt:''}[k];
-    row.append(i);
-  }
-  const mode=()=>{q.exp=!q.qty.value&&!q.rate.value&&qExpName(q.name.value.trim());q.amt.readOnly=!q.exp;q.qty.disabled=q.rate.disabled=q.exp};
-  mode();
-  row.oninput=e=>{if(e&&e.target===qItem)return;for(const i of row.children)i.placeholder='';mode();qAmounts();qWriteText();if(row===qBody.lastChild&&q.name.value)qAddRow()};
-  q.name.onchange=()=>{const c=qCode(q.name.value.trim());if(c&&c.kind==='item'){q.name.value=c.name;qWriteText()}};
-  row.onkeydown=e=>{if(e.key!=='Enter')return;e.preventDefault();const all=[...qBody.querySelectorAll('input:not([disabled]):not([readonly])')];all[all.indexOf(e.target)+1]?.focus()};
-  qBody.append(row);
-}
-function qReadText(){ // lines -> table
-  const parties=parseParties(cfg.parties),stock=parseItems(cfg.items),rows=[];let party='';
-  qText.value.split('\n').map(x=>x.trim()).filter(Boolean).forEach((line,n)=>{
-    const c=qCode(line);let m;
-    if(c&&c.kind==='party'&&!party)return party=c.name;
-    if(c&&c.kind==='item'&&!qProblem(c)){const v=c.rest.match(qQty);return rows.push({name:c.name,qty:v[1],rate:v[2]||''})}
-    if(!party&&(match(line,parties)>=0||(!n&&!/\d/.test(line)&&!qExpName(line)&&match(line,stock)<0)))return party=line;
-    if(qExpName(line)&&(m=line.match(/^(\D+?)\s*(\d+(?:\.\d+)?)$/)))return rows.push({name:m[1].trim(),amt:m[2]});
-    if((m=line.match(/^(.*?\D)\s+(\d+(?:\.\d+)?)(?:\s*(?:x|×|\*|@)\s*(\d+(?:\.\d+)?))?$/i)))return rows.push({name:m[1].trim(),qty:m[2],rate:m[3]||''});
-    if((m=line.match(/^(.*?)\s+@\s*(\d+(?:\.\d+)?)$/)))return rows.push({name:m[1],rate:m[2]});
-    rows.push({name:line});
-  });
-  qParty.value=party;qBody.innerHTML='';
-  for(const d of rows)qAddRow(d);
-  do qAddRow();while(qBody.children.length<5);
-  qAmounts();
-}
-function qGridDraw(t){
-  const goods=!isMoney(t);qGrid.hidden=!goods;qText.hidden=goods;
-  // number and date sit beside the party name; money vouchers keep them in the boxes below
-  if(goods){qTop.append(qPF.row,qNo,qDate);qTop.after(qPSug)}
-  else{qNoBox.append(qNo);qDateBox.append(qDate);qNamePair.prepend(qPF.row);qNamePair.after(qPSug)}
-  qParty.placeholder='Party / code';
-  qPair.style.display=goods?'none':'';qNo.placeholder=goods?'Inv. No.':'Auto';
-  if(goods)qReadText();
-}
-function qGridProblem(){
-  if(!qGoods())return'';
-  const stock=parseItems(cfg.items);
-  const q=qRowsNow().find(q=>!q.exp&&q.name.value.trim()&&!q.qty.value.trim()&&(q.rate.value||match(q.name.value.trim(),stock)>=0));
-  return q?'Write the quantity for '+q.name.value.trim():'';
-}
-Object.defineProperty(qText,'value',{get:()=>qNative.get.call(qText),set:v=>{qNative.set.call(qText,v);if(qGoods())qReadText();else window.qMoneyRead?.()}});
-// the party name at the top is also the search box (name, code or mic)
-const qFindParty=qParty.oninput;
-qParty.oninput=()=>{qFindParty();if(qGoods())qWriteText()};
-qParty.addEventListener('focus',()=>qParty.select());
-qParty.onchange=()=>{const c=qCode(qParty.value.trim());if(c&&c.kind==='party'){qParty.value=c.name;qWriteText()}};
-qExps.addEventListener('input',qAmounts);qExps.addEventListener('click',()=>setTimeout(qAmounts));
-
-// names fit their box: smaller letters first; a very long party name gets the whole row
 function qShrink(input,min){
   input.style.fontSize='';
   if(!input.clientWidth)return true;
@@ -2020,116 +1576,26 @@ function qShrink(input,min){
   while(input.scrollWidth>input.clientWidth&&size>min)input.style.fontSize=(size-=.5)+'px';
   return input.scrollWidth<=input.clientWidth;
 }
-function qFit(){
-  requestAnimationFrame(()=>{
-    if(qGoods()){
-      qPF.row.style.flexBasis='';qNo.style.marginLeft='';
-      if(!qShrink(qParty,12)){qPF.row.style.flexBasis='100%';qNo.style.marginLeft='auto';qShrink(qParty,10)}
-      for(const q of qRowsNow()){
-        q.name.style.gridColumn=q.qty.style.gridColumn='';
-        if(!qShrink(q.name,11)){q.name.style.gridColumn='1 / -1';q.qty.style.gridColumn='2';qShrink(q.name,10)}
-      }
-      qPSug.style.top=qTop.offsetHeight+'px';
-    }else{qPF.row.style.flexBasis='';qShrink(qParty,11)}
-  });
-}
-qs.textContent+=`#quick .qgrid .qtop{flex-wrap:wrap}`;
-qGrid.addEventListener('input',qFit);qParty.addEventListener('input',qFit);qParty.addEventListener('focus',qFit);
-window.addEventListener('resize',qFit);
-{const read=qReadText;qReadText=()=>{read();qFit()}}
-{const draw=qGridDraw;qGridDraw=t=>{draw(t);qFit()}}
-
-// date one day up or down
-const qStep=el('div');qStep.className='qstep';
-for(const [mark,days,label] of [['▲',1,'Next day'],['▼',-1,'Previous day']]){
-  const b=el('button','',mark);b.type='button';b.setAttribute('aria-label',label);
-  b.onclick=()=>{const d=new Date((qDate.value||today())+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);qDate.value=d.toISOString().slice(0,10)};
-  qStep.append(b);
-}
-qs.textContent+=`#quick .qstep{display:flex;flex-direction:column;flex:none;width:22px}#quick .qstep button{width:22px;height:19px;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:transparent;font-size:11px;line-height:19px}
-#quick .qgrid .qstep{border-top:1px solid #e3e8ee}#quick input[type=date]::-webkit-calendar-picker-indicator{display:none}`;
-qDate.addEventListener('click',()=>{try{qDate.showPicker()}catch(e){}}); // tap on the date opens the calendar
-{const draw=qGridDraw;qGridDraw=t=>{draw(t);qDate.after(qStep)}}
-
-// item search sits in the Item column of the next empty line and moves on after each choice
-qSug.className='qsug qpsug qisug';
-qs.textContent+=`#quick .qgrid{overflow:visible}#quick .qgrid .qisug{box-shadow:0 8px 14px rgba(0,0,0,.18)}
-#quick .qgrid .qr>.qfield{margin:0;padding:0;gap:0;border:0;border-radius:0;min-width:0;background:transparent}#quick .qgrid .qr>.qfield input{height:34px;border:0;outline:0;box-shadow:none}
-#quick .qgrid .qr>.qfield button{width:26px;height:34px}`;
-qGrid.append(qSug);qItem.placeholder='Item / code';
-function qPlaceItem(){
-  for(const r of qBody.children)r.q.name.hidden=false;
-  const row=[...qBody.children].find(r=>!r.q.name.value.trim()&&!r.q.amt.value.trim())||(qAddRow(),qBody.lastChild);
-  row.q.name.hidden=true;row.prepend(qIF.row);qIF.row.style.display='';
-  return row;
-}
-function qAddItem(name){
-  const row=qIF.row.parentElement,q=row.q,exp=qExpName(name),typing=document.activeElement===qItem;
-  q.name.value=name;if(!exp)q.qty.value='1';
-  qItem.value='';qSug.innerHTML='';qLast.delete(qItem);
-  q.name.hidden=false;row.oninput();
-  const next=qPlaceItem();qBody.scrollTop=Math.max(0,next.offsetTop-qBody.offsetTop-qBody.clientHeight+next.offsetHeight);qFit();
-  if(exp){q.amt.focus()}else if(typing){qItem.focus();qSug.innerHTML=''}else qItem.blur();
-}
-{const find=qItem.oninput;
- qItem.oninput=qItem.onfocus=()=>{
-  find();if(!qGoods())return;
-  const typed=qItem.value.trim();
-  if(typed&&!qSug.children.length)qBtn(qSug,'＋ Add "'+esc(typed)+'"',()=>qAddItem(typed)).onpointerdown=e=>e.preventDefault();
-  if(qIF.row.parentElement)qSug.style.top=(qIF.row.getBoundingClientRect().bottom-qGrid.getBoundingClientRect().top)+'px';
- };}
-qItem.onkeydown=e=>{if(e.key!=='Enter')return;e.preventDefault();e.stopPropagation();if(qItem.value.trim())qSug.querySelector('button')?.click()};
-qBody.addEventListener('scroll',()=>{qSug.innerHTML=''});
-qBody.addEventListener('change',e=>{if(e.target!==qItem&&!qIF.row.contains(document.activeElement))setTimeout(()=>{if(!qBody.contains(document.activeElement))qPlaceItem()},250)});
-{const read=qReadText;qReadText=()=>{read();qPlaceItem()}}
-
-$('cmd').closest('.card').hidden=true;
-const qHome=button('⚡ Quick Bill (write, scan, speak)',openQuick);qHome.type='button';$('s1').prepend(qHome);
-const qBack=window.goBack;window.goBack=()=>{if(!quick.hidden&&$('mview').hidden)qClose();else qBack()};
-if(cfg.company)openQuick();
+const qArt=body=>'<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" style="display:block;margin:auto;pointer-events:none">'+body+'</svg>';
+const qCam=el('span'),qGal=el('span');
+qCam.innerHTML=qArt('<path d="M8 4h8l1.6 3H6.4z" fill="#546e7a"/><rect x="2" y="6.5" width="20" height="14" rx="3" fill="#607d8b"/><circle cx="12" cy="13.5" r="5" fill="#fff"/><circle cx="12" cy="13.5" r="3.4" fill="#1e88e5"/><circle cx="18.5" cy="9.5" r="1.3" fill="#ffca28"/>');
+qGal.innerHTML=qArt('<rect x="2" y="3.5" width="20" height="17" rx="3" fill="#4fc3f7"/><circle cx="8" cy="9" r="2.4" fill="#ffd54f"/><path d="M2 18l6-6 4 4 4-5 6 7a3 3 0 0 1-3 2.5H5A3 3 0 0 1 2 18z" fill="#43a047"/><rect x="2" y="3.5" width="20" height="17" rx="3" fill="none" stroke="#1565c0" stroke-width="1.5"/>');
 
 // The same colour picture symbols on every screen, also on buttons made later
 {
   const art=(body,size)=>`<svg data-art viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" style="vertical-align:middle;pointer-events:none;flex:none">${body}</svg>`;
   const MIC=MIC_ART;
   const PENCIL='<path d="M3 21l1.3-5L15 5.300l3.700 3.700L8 19.700z" fill="#ffb300"/><path d="M15 5.300l1.600-1.600a1.700 1.700 0 0 1 2.400 0l1.300 1.300a1.700 1.700 0 0 1 0 2.400L18.700 9z" fill="#ec407a"/><path d="M3 21l1.3-5L8 19.700z" fill="#ffe0b2"/><path d="M3 21l.6-2.300L5.300 20.400z" fill="#263238"/>';
-  const CAMERA=qCam.querySelector('svg').innerHTML,SCAN=qOld[1].querySelector('svg').innerHTML;
+  const CAMERA=qCam.querySelector('svg').innerHTML;
   const paint=()=>{
     for(const s of document.querySelectorAll('svg:not([data-art])')){
       const h=s.innerHTML,body=h.includes('M12 17.5V21')?MIC:h.includes('M4 20l1-4')?PENCIL:'';
       if(body)s.outerHTML=art(body,Math.max(22,Number(s.getAttribute('width'))||22));
     }
-    const scan=$('scan'),photo=$('photo')?.querySelector('b');
-    if(scan&&!scan.querySelector('[data-art]'))scan.insertAdjacentHTML('afterbegin',art(SCAN,24)+' ');
+    const photo=$('photo')?.querySelector('b');
     if(photo&&!photo.querySelector('[data-art]'))photo.innerHTML=art(CAMERA,28);
   };
   paint();new MutationObserver(paint).observe(document.body,{childList:true,subtree:true});
-}
-
-// Quick Bill: expense lines sit inside the table above Total, like items, with their own mic
-{
-  qTot.before(qExps);
-  qs.textContent+=`#quick .qgrid .qexp{display:grid;grid-template-columns:minmax(0,1fr) 52px 72px 78px;border-top:1px solid #e3e8ee}
-#quick .qgrid .qexp>div{display:flex;align-items:center;min-width:0}
-#quick .qgrid .qexp select{flex:1;min-width:0;width:auto;height:34px;margin:0;padding:0 2px;border:0;background:transparent;color:#111;font-size:14px}
-#quick .qgrid .qexp button{flex:none;width:26px;height:34px;min-height:0;margin:0;padding:0;border:0;background:transparent}
-#quick .qgrid .qexp>*+*{border-left:1px solid var(--pri)}#quick .qgrid .qexp input{text-align:right}`;
-  const otherFill=fill;
-  fill=(x,said)=>x._exp?x._exp(said):otherFill(x,said);
-  qExpRow=()=>{
-    const row=el('div'),cell=el('div'),led=el('select'),mic=el('button'),btn=el('button'),amt=el('input'),first=!qExps.children.length;
-    const names=expNames();
-    for(const n of ['',...names]){const o=el('option','',n||'Exp ledger');o.value=n;led.append(o)}
-    row.className='qexp';
-    amt.type='number';amt.step='any';amt.inputMode='decimal';amt.setAttribute('aria-label','Expense amount');
-    mic.type=btn.type='button';mic.innerHTML=qArt(MIC_ART);mic.setAttribute('aria-label','Speak expense');
-    mic.onclick=()=>{closePad();writing=false;qBox=null;micTarget=led;voice('en-IN')};
-    btn.textContent=first?'＋':'✕';btn.setAttribute('aria-label',first?'Add another expense':'Remove expense');
-    btn.onclick=()=>{if(first)qExpRow();else{row.remove();qAmounts()}};
-    cell.append(led,mic,btn);row.append(cell,el('span'),el('span'),amt); qExps.append(row); // same columns as the item lines
-    expBox(led);
-  };
-  if(!quick.hidden){qExps.innerHTML='';qExpRow()}
 }
 
 // Exp ledger: a box with "Exp ledger" as watermark, no arrow. Type or speak any part of the name and the list filters.
@@ -2141,7 +1607,7 @@ function expBox(sel){
     expList=el('div');expList.id='explist';document.body.append(expList);
     const s=el('style');s.textContent=`#explist{position:fixed;z-index:25;width:max-content;min-width:220px;max-width:calc(100vw - 12px);overflow:auto;overflow-wrap:anywhere;background:#fff;border:1px solid var(--pri,#1d4e89);border-radius:8px;box-shadow:0 6px 16px #0004}
 #explist:empty{display:none}#explist button{display:block;width:100%;min-height:0;margin:0;padding:10px 12px;border:0;border-radius:0;background:#fff;color:#111;text-align:left;font-size:14px;font-weight:500}
-input.explbox{flex:1;min-width:0;width:100%}#quick .qgrid .qexp input.explbox{height:34px;margin:0;padding:0 6px;border:0;background:transparent;text-align:left;font-size:14px}
+input.explbox{flex:1;min-width:0;width:100%}
 :is(#tsheet,.ts) .exprow input.explbox{border-bottom:1px solid #ccc}@media print{#explist{display:none}}`;
     document.head.append(s);
   }
@@ -2153,7 +1619,7 @@ input.explbox{flex:1;min-width:0;width:100%}#quick .qgrid .qexp input.explbox{he
   };
   const choose=name=>{
     set(name);box.value=name;close();
-    const row=sel.closest('.qexp,.exprow'),n=row.querySelectorAll('input[type=number]');
+    const row=sel.closest('.exprow'),n=row.querySelectorAll('input[type=number]');
     go([...n].find(x=>x.style.visibility!=='hidden'));
   };
   const draw=q=>{
@@ -2174,15 +1640,14 @@ input.explbox{flex:1;min-width:0;width:100%}#quick .qgrid .qexp input.explbox{he
   box.onfocus=()=>{box.select();draw('')};
   box.oninput=()=>{if(box.value!==sel.value)set('');draw(box.value)};
   box.onblur=()=>setTimeout(()=>{if(document.activeElement!==box){close();box.value=sel.value}},200);
-  box.onkeydown=e=>{if(e.key!=='Enter'||!box.closest('.qexp'))return;e.preventDefault();e.stopPropagation();box._take()};
-  box._take=()=>{if(!sel.value&&box.value.trim()&&shown.length)choose(shown[0])};
+    box._take=()=>{if(!sel.value&&box.value.trim()&&shown.length)choose(shown[0])};
   box._open=()=>expList.owner===box&&!!expList.children.length;
   window.addEventListener('scroll',place,true);
   // spoken: "freight" opens the matching list, the full name or a list number picks it, "freight 100" fills the amount too
   sel._exp=said=>{
     const n=qNumber(said);
-    if(n&&box._open()&&n<=shown.length){qMsg.textContent='';return choose(shown[n-1])}
-    const m=said.trim().replace(/\.$/,'').match(/^(.*?)\s*(?:rs\.?|₹)?\s*(\d+(?:\.\d+)?)?$/i),words=m[1].trim(),amt=[...sel.closest('.qexp,.exprow').querySelectorAll('input[type=number]')].pop();
+    if(n&&box._open()&&n<=shown.length){say('');return choose(shown[n-1])}
+    const m=said.trim().replace(/\.$/,'').match(/^(.*?)\s*(?:rs\.?|₹)?\s*(\d+(?:\.\d+)?)?$/i),words=m[1].trim(),amt=[...sel.closest('.exprow').querySelectorAll('input[type=number]')].pop();
     if(m[2]){amt.value=m[2];amt.dispatchEvent(new Event('input',{bubbles:true}))}
     if(!words)return;
     const names=expNames(),exact=names.find(x=>norm(x)===norm(words));
@@ -2192,18 +1657,17 @@ input.explbox{flex:1;min-width:0;width:100%}#quick .qgrid .qexp input.explbox{he
     draw(words);
     if(!shown.length&&kind){const alt=names.find(x=>kind[1].test(x));if(alt)draw(alt)} // bhada -> Freight
     const msg=shown.length?'':'No ledger found for "'+words+'". Say it again or type.';
-    if(!quick.hidden)qMsg.textContent=msg;else say(msg);
+    say(msg);
   };
   return box;
 }
 
 // Item list works and looks like the Exp ledger list
 {
-  qs.textContent+=`#quick .qgrid .qisug,body #tsheet .sg{min-width:220px!important;max-height:240px!important;overflow:auto;background:#fff!important;border:1px solid var(--pri)!important;border-radius:8px!important;box-shadow:0 6px 16px #0004!important}
-#quick .qgrid .qisug{right:auto!important;width:220px}
-#quick .qgrid .qisug:empty,body #tsheet .sg:empty{display:none}
-#quick .qgrid .qisug button,body #tsheet .sg button{display:block;width:100%;min-height:0;margin:0;padding:10px 12px;border:0!important;border-radius:0;text-align:left;font-size:14px;font-weight:500;color:#111}
-#quick .qgrid .qisug button:not(.hl),body #tsheet .sg button:not(.hl){background:#fff}`;
+  qs.textContent+=`body #tsheet .sg{min-width:220px!important;max-height:240px!important;overflow:auto;background:#fff!important;border:1px solid var(--pri)!important;border-radius:8px!important;box-shadow:0 6px 16px #0004!important}
+body #tsheet .sg:empty{display:none}
+body #tsheet .sg button{display:block;width:100%;min-height:0;margin:0;padding:10px 12px;border:0!important;border-radius:0;text-align:left;font-size:14px;font-weight:500;color:#111}
+body #tsheet .sg button:not(.hl){background:#fff}`;
   // spoken: a part of the name opens the filtered list, the full name or a list number picks it
   const prev=fill;
   fill=(x,said)=>{
@@ -2214,13 +1678,6 @@ input.explbox{flex:1;min-width:0;width:100%}#quick .qgrid .qexp input.explbox{he
     if(k>=0)return row.pick(k);
     go(x);x.value=words;x.oninput();say(sugg.children.length?'':'No item found for "'+words+'". Say it again or type.');
   };
-  const heard=qHeard;
-  qHeard=(box,text)=>{
-    heard(box,text);
-    if(box!==qItem&&box!==qParty)return;
-    const last=qLast.get(box),exact=last?.list.find(x=>norm(x.name)===norm(text.replace(/\.$/,'')));
-    if(exact)last.choose(exact);
-  };
 }
 
 // Party, item and Exp ledger lists: as wide as the longest name, never off the screen
@@ -2230,33 +1687,22 @@ function fitList(list){
   if(over>0)list.style.setProperty('margin-left',-Math.min(over,list.getBoundingClientRect().left-6)+'px','important');
 }
 {
-  qs.textContent+=`#quick .qgrid .qpsug,#quick .qgrid .qisug,body #tsheet .sg,:is(#tsheet,.ts) .pdrop{right:auto!important;width:max-content!important;min-width:220px!important;max-width:calc(100vw - 12px)!important}
-#quick .qgrid .qpsug{max-height:240px;overflow:auto;background:#fff;border:1px solid var(--pri);border-radius:8px;box-shadow:0 6px 16px #0004}
-#quick .qgrid .qpsug:empty{display:none}
-#quick .qgrid .qpsug button,:is(#tsheet,.ts) .pdrop button{display:block;width:100%;min-height:0;margin:0;padding:10px 12px;border:0;border-radius:0;text-align:left;font-size:14px;font-weight:500;overflow-wrap:anywhere;color:#111}`;
+  qs.textContent+=`body #tsheet .sg,:is(#tsheet,.ts) .pdrop{right:auto!important;width:max-content!important;min-width:220px!important;max-width:calc(100vw - 12px)!important}
+:is(#tsheet,.ts) .pdrop button{display:block;width:100%;min-height:0;margin:0;padding:10px 12px;border:0;border-radius:0;text-align:left;font-size:14px;font-weight:500;overflow-wrap:anywhere;color:#111}`;
   // a long chosen party name gets smaller letters so it fits its box
   setInterval(()=>{for(const id of ['fparty','fmparty']){const x=$(id),key=x.value+'|'+x.clientWidth;if(x.clientWidth&&x.dataset.fit!==key){x.dataset.fit=key;qShrink(x,10)}}},300);
   const watch=new MutationObserver(all=>{for(const m of all)if(m.target.children.length)fitList(m.target)});
-  for(const list of [qPSug,qSug,sugg,partyDrop,pDrop])watch.observe(list,{childList:true});
-  window.addEventListener('resize',()=>[qPSug,qSug,sugg,partyDrop,pDrop].forEach(l=>l.children.length&&fitList(l)));
+  for(const list of [sugg,partyDrop,pDrop])watch.observe(list,{childList:true});
+  window.addEventListener('resize',()=>[sugg,partyDrop,pDrop].forEach(l=>l.children.length&&fitList(l)));
 }
 
 // Connected Tally company and link status, in the empty space above the party name
 {
-  const strip=el('div'),dot=el('i','','●'),name=el('b'),state=el('small'),text=el('span');
-  strip.id='qlink';strip.setAttribute('role','status');text.append(name,state);strip.append(dot,text);quick.querySelector('.qbar .clock').before(strip);
-  const css=el('style');css.textContent=`#quick .qbar>b{flex:none}#qlink{flex:1;min-width:0;display:flex;align-items:center;gap:5px;cursor:pointer}
-#qlink i{font-style:normal;font-size:16px}#qlink span{min-width:0;display:flex;flex-direction:column;line-height:1.25}
-#quick .qbar #qlink b{font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#qlink small{font-size:11px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-body[data-link=ok] .tbar b::before{content:'● ';color:#4ade80}body[data-link=off] .tbar b::before{content:'● ';color:#fca5a5}body[data-link=closed] .tbar b::before{content:'● ';color:#fbbf24}`;
+  const css=el('style');css.textContent=`body[data-link=ok] .tbar b::before{content:'● ';color:#4ade80}body[data-link=off] .tbar b::before{content:'● ';color:#fca5a5}body[data-link=closed] .tbar b::before{content:'● ';color:#fbbf24}`;
   document.head.append(css);
   const LOOK={wait:['#cbd5e1','Checking...'],ok:['#4ade80','Connected'],off:['#fca5a5','Not connected'],closed:['#fbbf24','Not open in Tally']};
   let link='wait',asked=0;
-  const show_=()=>{
-    const [color,label]=LOOK[link];
-    name.textContent=cfg.company||'No company chosen (see Settings)';state.textContent=label;
-    dot.style.color=color;document.body.dataset.link=link;
-  };
+  const show_=()=>{document.body.dataset.link=link};
   // the ping above only says Tally answers; also check that our company is the one open there
   const check=async()=>{
     const s=$('tstat').textContent,n=++asked;
@@ -2274,11 +1720,6 @@ body[data-link=ok] .tbar b::before{content:'● ';color:#4ade80}body[data-link=o
     show_();
   };
   new MutationObserver(check).observe($('tstat'),{childList:true});
-  new MutationObserver(()=>{if(!quick.hidden){show_();tallyState()}}).observe(quick,{attributes:true,attributeFilter:['hidden']});
-  strip.onclick=()=>{link='wait';show_();tallyState()};
-  // only the company name sits in the table's empty top space; link status stays in the top bar
-  name.id='qco';qGrid.append(name);
-  css.textContent+=`#quick #qco{position:absolute;left:10px;right:132px;top:0;height:40px;line-height:40px;font-size:15px;font-weight:700;color:var(--pri);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`;
   show_();check();
 }
 
@@ -2296,7 +1737,7 @@ function expNames(){
   let at=0;
   const refill=()=>{
     const names=expNames();
-    for(const sel of document.querySelectorAll('.qexp select,.exprow select')){
+    for(const sel of document.querySelectorAll('.exprow select')){
       const v=sel.value;sel.replaceChildren();
       for(const n of ['',...new Set(v?[v,...names]:names)]){const o=el('option','',n||'Exp ledger');o.value=n;sel.append(o)}
       sel.value=v;
@@ -2312,9 +1753,9 @@ function expNames(){
       Object.assign(cfg,{groups,ledgers,ledgersOf:company});store('cfg',cfg);refill();
     }catch(e){at=0} // Tally not reachable: the last saved list stays
   };
-  // on app start, on opening Quick Bill or a voucher, and on coming back to the app
+  // on app start, on opening a voucher, and on coming back to the app
   const watch=new MutationObserver(load);
-  for(const x of [quick,$('s3')])watch.observe(x,{attributes:true,attributeFilter:['hidden']});
+  for(const x of [$('s3')])watch.observe(x,{attributes:true,attributeFilter:['hidden']});
   document.addEventListener('visibilitychange',load);
   load();
 }
@@ -2331,10 +1772,10 @@ function expNames(){
   document.body.append(badge);
 
   let field=null,button_=null,job=0,listening=false,timer=0,silent=0,blocked=false,tapped=null;
-  const note=m=>{(!quick.hidden?qMsg:$('msg')).textContent=m};
+  const note=m=>{$('msg').textContent=m};
   const usable=x=>!!x&&x.matches?.('input,textarea,select')&&!x.readOnly&&!x.disabled&&!['password','checkbox','radio','file','hidden','button','submit'].includes(x.type);
   const isMic=b=>!!b&&(b.id==='mic'||(b.getAttribute('aria-label')||'').startsWith('Speak'));
-  const free=x=>x===qText||x===$('cmd'); // boxes that keep adding lines
+  const free=x=>x===$('cmd'); // boxes that keep adding lines
 
   // the mic drawn on or beside this field, if it has one
   const ownMic=x=>{
@@ -2364,22 +1805,21 @@ function expNames(){
     if(listening)Android.stopListening();
     button_=null;paint(false);
   }
+  let lastLang='en-IN';
   function start(lang){
-    clearTimeout(timer);const id=++job;
+    clearTimeout(timer);const id=++job;lastLang=lang;
     paint(true);note('');
     Android.listen(lang,id);
   }
   const langOf=x=>free(x)||x.id==='mnote'||x.id==='jnote'||x===narrBox?cfg.lang:'en-IN';
   // start after a short pause, so moving quickly across fields does not beep on each one
   function follow(x){
-    stop();if(!quick.hidden&&x!==qParty&&quick.contains(x)){field=null;return paint(false)}if(x.closest('#s3,#money,#jv')&&!['fparty','fmparty','jdr'].includes(x.id)){field=null;return paint(false)}field=x;silent=0;paint(false);
+    stop();if(x.closest('#s3,#money,#jv')&&!['fparty','fmparty','jdr'].includes(x.id)&&!(window.vTap?.x===x&&Date.now()-window.vTap.at<1500)){field=null;return paint(false)}field=x;silent=0;paint(false);
     if(blocked)return;
-    timer=setTimeout(()=>{if(document.activeElement===x&&!pad&&$('modal').hidden&&!document.hidden)start(langOf(x))},300);
+    timer=setTimeout(()=>{if(document.activeElement===x&&$('modal').hidden&&!document.hidden)start(langOf(x))},300);
   }
 
   function deliver(x,text){
-    if(x===qParty||x===qItem)return qHeard(x,text);
-    if(x===qText)return qLine(text);
     if(x===$('cmd'))return x.value=text;
     if(x._voice)return fill(x._voice,text);
     if(x.dataset.f||x.tagName==='SELECT'||x.id==='jdr'||x.id==='jcr')return fill(x,text);
@@ -2393,20 +1833,32 @@ function expNames(){
   window.onMicReady=id=>{if(id===job)paint(true)};
   window.onMicResult=(id,text,alts)=>{
     if(id!==job)return;
-    const x=field,manual=!!button_,lang=x&&langOf(x);
+    const x=field,manual=!!button_,lang=x&&langOf(x);window.vBtn=button_;
     job++;button_=null;paint(false);silent=0;
     if(!text)return;
-    if(manual)return window.onSpeech(text);
+    if(manual){
+      const b=window.vBtn;window.onSpeech(text);
+      // party not matched: the same mic listens again, so a list number or the name can be said
+      if(b?.classList.contains('gparty'))setTimeout(()=>{const sc=screenNow();if(sc&&b.isConnected&&!listening&&!busy&&!{s3:$('party'),money:$('mparty'),jv:$('jdr')}[sc.id].value)b.click()},600);
+      return;
+    }
     if(!x)return;
     deliver(x,text);
+    if(x.closest('#s3,#money,#jv')){ // voucher field: stay green until the field is left
+      window.vHeard?.(x);
+      if(field===x&&document.activeElement===x){paint(true);timer=setTimeout(()=>{if(document.activeElement===x)start(lang)},300)}
+      return;
+    }
     // also stay on while a numbered list is open, so "one" picks from it
-    if(field===x&&(free(x)||((x===qParty||x===qItem)&&(x===qParty?qPSug:qSug).children.length)||x._open?.()||(x.dataset.f==='name'&&sugg.isConnected&&sugg.children.length)||(x._voice&&listOf(x)?.children.length)))timer=setTimeout(()=>{if(document.activeElement===x)start(lang)},300);
+    if(field===x&&(free(x)||x._open?.()||(x.dataset.f==='name'&&sugg.isConnected&&sugg.children.length)||(x._voice&&listOf(x)?.children.length)))timer=setTimeout(()=>{if(document.activeElement===x)start(lang)},300);
   };
   window.onMicError=(id,code)=>{
     if(id!==job)return;
     const x=field,manual=!!button_;
     // nothing heard: keep listening a few more times while the cursor stays
-    if(!manual&&x&&[6,7,8].includes(code)&&++silent<3){paint(false);timer=setTimeout(()=>{if(document.activeElement===x)start(langOf(x))},code===8?800:200);return}
+    const inV=!!screenNow(),quiet=[6,7,8].includes(code);
+    if(manual&&inV&&quiet&&++silent<15){const l=lastLang;timer=setTimeout(()=>start(l),code===8?800:200);return}
+    if(!manual&&x&&quiet&&++silent<(inV?15:3)){if(!inV)paint(false);timer=setTimeout(()=>{if(document.activeElement===x)start(langOf(x))},code===8?800:200);return}
     job++;button_=null;paint(false);
     if(code===-1){blocked=true;return note('Voice typing is not available on this phone. Install or enable the Google app.')}
     if(code===9){blocked=true;return note('Allow the Microphone permission in phone Settings.')}
@@ -2417,8 +1869,7 @@ function expNames(){
 
   // the mic buttons: tap a green one to stop, tap a red one to speak
   voice=lang=>{
-    if(penMode)return;
-    stop();button_=tapped;tapped=null;blocked=false;silent=0;
+      stop();button_=tapped;tapped=null;blocked=false;silent=0;
     start(lang);
   };
   const keepCursor=e=>{if(isMic(e.target.closest?.('button')))e.preventDefault()};
@@ -2451,93 +1902,6 @@ function expNames(){
   },400);
 }
 
-// Quick Bill: Receipt, Payment, Contra and Journal as a row and column table, like the item table
-{
-  const box=el('div'),top=el('div'),body=el('div');
-  box.className='qgrid qmoney';top.className='qtop';box.append(top,body);box.hidden=true;qText.before(box);
-  qs.textContent+=`#quick .qmoney .qr{grid-template-columns:minmax(0,1fr) 110px}#quick .qmoney.cj .qr{grid-template-columns:minmax(0,1fr) 84px 84px}
-#quick .qmoney .qr>*{min-width:0;display:flex;align-items:center;min-height:38px}#quick .qmoney .qr>b,#quick .qmoney .qr>span{padding:6px;font-size:13px}
-#quick .qmoney .qr>*+*{justify-content:flex-end}#quick .qmoney .qr input{height:38px;text-align:inherit}
-#quick .qmoney .qr select{width:100%;margin:0;border:0;background:transparent;font-size:14px;height:38px;color:#111}
-#quick .qmoney .qlab{flex:none;padding-left:6px;font-size:12px;font-weight:700;color:var(--pri)}
-#quick .qmoney .qr button{flex:none;width:32px;height:38px;padding:0;border:0;background:transparent}
-#quick .qmoney.cj .qtop{justify-content:flex-end}#quick .qmoney .lsug{display:flex;flex-direction:column;max-height:200px;overflow:auto}
-#quick .qmoney .lsug:empty{display:none}#quick .qmoney .lsug button{text-align:left;border:0;border-bottom:1px solid #e3e8ee;border-radius:0}`;
-  const input=(label,hint,num)=>{const i=el('input');i.autocomplete='off';i.placeholder=hint||'';i.setAttribute('aria-label',label);if(num){i.inputMode='decimal';i.style.textAlign='right'}return i};
-  const amt=input('Amount','Amount',true),ref=input('Bill number','optional'),note=input('Narration'),dr=input('Debit ledger','Debit ledger'),cr=input('Credit ledger','Credit ledger');
-  const mode=el('select');for(const m of ['Cash','Bank']){const o=el('option','',m);o.value=m;mode.append(o)}mode.setAttribute('aria-label','Cash or Bank');
-  const out=[el('span'),el('span'),el('span'),el('span')]; // Dr amount copy, totals
-  const row=(cls,...cells)=>{const r=el('div');r.className='qr '+cls;for(const c of cells){const d=el(typeof c==='string'?'b':'div','',typeof c==='string'?c:'');if(typeof c!=='string')d.append(...[].concat(c));r.append(d)}return r};
-  const lab=t=>{const s=el('span','',t);s.className='qlab';return s};
-  const ledgers=()=>(cfg.ledgers||[]).map(l=>l[0]);
-  const lsug=el('div');lsug.className='lsug';
-  const pick=(x,name)=>{x.value=name;lsug.innerHTML='';sums()};
-  const draw=x=>{
-    lsug.innerHTML='';x.closest('.qr').after(lsug);
-    for(const o of wordSearch(x.value.trim(),ledgers().map(n=>({text:n}))).slice(0,20)){const b=qBtn(lsug,o.text,()=>pick(x,o.text));b.onpointerdown=e=>e.preventDefault()}
-  };
-  for(const x of [dr,cr]){x.onfocus=x.oninput=()=>{draw(x);sums()};x.onblur=()=>setTimeout(()=>{if(lsug.previousSibling===x.closest('.qr'))lsug.innerHTML=''},200)}
-  const mic=el('button');mic.type='button';mic.innerHTML=qArt(MIC_ART);mic.setAttribute('aria-label','Speak party'); // the only mic on Contra and Journal
-  mic.onclick=()=>{closePad();writing=false;micTarget=null;qBox=dr;voice('en-IN')};
-  const sums=()=>{
-    const v=Number(amt.value)>0?Number(amt.value).toFixed(2):'';
-    out[1].textContent=v;out[2].textContent=v;out[3].textContent=v;
-  };
-  amt.oninput=sums;
-  const layout=()=>{
-    const cj=qType==='Contra'||qType==='Journal';box.classList.toggle('cj',cj);body.innerHTML='';lsug.innerHTML='';
-    amt.style.textAlign='right';
-    if(cj)body.append(row('qhead','Particulars','Debit','Credit'),
-      row('',[lab('Dr'),dr,mic],amt,el('span')),row('',[lab('Cr'),cr],el('span'),out[1]),
-      row('',[lab('Note'),note],el('span'),el('span')),row('qtot','Total',out[2],out[3]));
-    else body.append(row('qhead','Particulars','Amount'),row('',mode,amt),row('',[lab('Bill no.'),ref],el('span')),
-      row('',[lab('Note'),note],el('span')),row('qtot','Total',out[1]));
-    sums();
-  };
-  {const grid_=qGridDraw;qGridDraw=t=>{
-    grid_(t);const money_=isMoney(t),cj=t==='Contra'||t==='Journal';
-    box.hidden=!money_;qText.hidden=true;qPF.row.style.display=cj?'none':''; // Contra and Journal have no party
-    if(!money_)return;
-    layout();if(!cj)top.append(qPF.row);top.append(qDate,qStep);
-    qPair.style.display='none';qParty.value='';
-  }}
-  // words read from a photo or a written line fill the party and the amount
-  window.qMoneyRead=()=>{
-    if(qGoods())return;
-    const text=qNative.get.call(qText);
-    if(!text.trim()){for(const x of [amt,ref,note,dr,cr,qParty])x.value='';mode.value='Cash';return sums()}
-    const p=qParse();
-    if(p.party>=0)qParty.value=parseParties(cfg.parties)[p.party].name;
-    if(p.amount)amt.value=p.amount;
-    sums();
-  };
-  const heard=qHeard;
-  qHeard=(x,text)=>{
-    if(x!==dr&&x!==cr)return heard(x,text);
-    const names=ledgers(),words=text.trim().replace(/\.$/,''),n=qNumber(words),open=lsug.previousSibling===x.closest('.qr')?[...lsug.children]:[];
-    if(n&&n<=open.length)return open[n-1].click();
-    const exact=names.find(l=>norm(l)===norm(words))||(!names.length&&words);
-    if(exact){pick(x,exact);if(x===dr)window.qArm?.();return}
-    x.value=words;draw(x);qMsg.textContent=lsug.children.length?'List se number boliye, ya poora naam.':'Ledger nahi mila: "'+words+'".';
-  };
-  {const build=qBuild;qBuild=async()=>{
-    if(qGoods())return build();
-    if(busy)return;
-    const t=qType,cj=t==='Contra'||t==='Journal',sum=amt.value.trim(),date=qDate.value||today();
-    const say2=m=>{qMsg.textContent=m};
-    if(!(Number(sum)>0))return say2('Amount likhiye.');
-    if(cj&&(!dr.value.trim()||!cr.value.trim()))return say2('Debit aur Credit dono ledger chuniye.');
-    const list=parseParties(cfg.parties),i=list.findIndex(x=>x.name===qParty.value.trim());
-    if(!cj&&i<0)return say2('Party chuniye.');
-    closePad();writing=false;quick.hidden=true;
-    const set=(id,v)=>{$(id).value=v;for(const n of ['input','change'])$(id).dispatchEvent(new Event(n))};
-    if(cj){journal();set('jtype',t);set('jdr',dr.value.trim());set('jcr',cr.value.trim());set('jamt',sum);set('jdate',date);set('jnote',note.value.trim())}
-    else{money();set('mtype',t);set('mmode',mode.value);set('mparty',String(i));set('mamt',sum);set('mdate',date);set('mref',ref.value.trim());set('mnote',note.value.trim())}
-  }}
-  window.qM={box,amt,ref,note,dr,cr,sums,ledgers,match:t=>qHeard(cr,t),first:()=>(qType==='Contra'||qType==='Journal'?dr:qParty).value.trim()};
-  if(!quick.hidden)qGridDraw(qType);
-}
-
 // Guided billing mic: "done" closes the bill; unrelated speech is ignored
 const mDone=a=>a.slice(0,2).some(x=>/^(bill )?(done|complete|डन)( bill)?$/i.test(x.trim().replace(/[.!?]$/,'')));
 function mNames(step,sel){
@@ -2564,157 +1928,7 @@ function mKeep(k,on){
   window.Android?.keepAwake?.(Object.values(mAwake).some(Boolean));
 }
 
-// Quick Bill: only the party mic is shown. After the party is chosen by voice, the mic moves field by field.
-{
-  const css=el('style');
-  css.textContent=`#quick button[aria-label^="Speak"]:not([aria-label="Speak party"]){display:none!important}
-body.qnomic #automic{display:none!important}
-#gmic{position:fixed;z-index:30;width:28px;height:28px;min-height:0;margin:0;padding:3px;border:1px solid var(--mc,#e53935);border-radius:50%;background:#fff;line-height:0;box-shadow:0 1px 4px #0004}
-#gmic.miclive{--mc:#16a34a}.gnow{outline:2px solid #16a34a!important;outline-offset:-2px;background:#f0fdf4!important}
-#quick>div>#qco,#quick #qco.out{position:static;margin:6px 10px 0;height:auto;line-height:1.4}`;
-  document.head.append(css);
-  const badge=el('button');badge.id='gmic';badge.type='button';badge.hidden=true;badge.setAttribute('aria-label','Pause or resume mic');
-  badge.innerHTML=qArt(MIC_ART);badge.firstChild.setAttribute('width','20');badge.firstChild.setAttribute('height','20');
-  document.body.append(badge);
-  let G=null,armed=false,job=1000000,timer=0,misses=0;
-  const DONE=/^(bas|bus|बस|khatam|khatm|खत्म|done|finish|stop|ho ?gaya|complete|no|nahi|nahin|नहीं)$/i;
-  const NEXT=/^(next|skip|ok|okay|theek|thik|ठीक|aage|आगे|same|sahi)$/i;
-  const rows=()=>[...qBody.children],filled=()=>rows().filter(r=>r.q.name.value.trim());
-  const qty=t=>spokenNumber(t)||String(qNumber(t)||'');
-  const say_=m=>{qMsg.textContent=m};
-  const target=()=>!G?null:G.step==='item'?qItem:G.step==='qty'?G.row.q.qty:G.step==='rate'?G.row.q.rate:
-    G.step==='exp'?G.exp.querySelector('.explbox'):G.step==='expamt'?G.exp.querySelector('input[type=number]'):
-    {mamt:qM.amt,ref:qM.ref,cr:qM.cr,narr:qM.note}[G.step];
-  const HINT={item:'Item boliye. Khatam karne ke liye "bas".',qty:'Quantity boliye. Wahi rakhne ke liye "next".',rate:'Rate boliye.',
-    exp:'Kharcha ledger boliye, ya "bas".',expamt:'Kharche ki amount boliye.',mamt:'Amount boliye.',ref:'Bill no. boliye, ya "next".',cr:'Credit ledger boliye.',narr:'Narration boliye, ya "bas".'};
-  function place(){
-    const t=target();badge.hidden=!t;if(!t)return;
-    for(const x of quick.querySelectorAll('.gnow'))if(x!==t)x.classList.remove('gnow');
-    t.classList.add('gnow');
-    const r=t.getBoundingClientRect(),narrow=r.width<110;
-    badge.style.left=(narrow?r.left+1:r.right-(t===qItem?62:34))+'px';
-    badge.style.top=r.top+Math.max(0,(Math.min(r.height,48)-28)/2)+'px';
-  }
-  function halt(){clearTimeout(timer);job++;if(G){Android.stopListening();badge.classList.remove('miclive')}}
-  function listen(delay=350){
-    clearTimeout(timer);const id=++job;
-    timer=setTimeout(()=>{if(!G||id!==job)return;G.paused=false;badge.classList.add('miclive');window.Android.hints?.(JSON.stringify(G.step==='item'?qNames('item').slice(0,500):[]));Android.listen(G.step==='narr'?cfg.lang:'en-IN',id)},delay);
-  }
-  function end(msg){
-    halt();G=null;badge.hidden=true;
-    for(const x of quick.querySelectorAll('.gnow'))x.classList.remove('gnow');
-    for(const x of quick.querySelectorAll('input'))x.removeAttribute('data-quiet');
-    qItem.removeAttribute('inputmode');
-    if(msg!==undefined)say_(msg);
-  }
-  function finish(){
-    for(const r of [...qExps.children].slice(1))if(!r.querySelector('input[type=number]').value)r.remove();
-    qSug.innerHTML='';end('Bill poora ho gaya. Check karke Create Invoice dabaiye.');
-  }
-  function go_(step){
-    halt();document.activeElement?.blur?.();misses=0;
-    for(const l of [qSug,qPSug])l.innerHTML='';
-    if(expList)expList.innerHTML='';
-    G.step=step;
-    if(step==='item'){qPlaceItem();G.had=new Set(filled());qItem.value='';qItem.inputMode='none';
-      const r=qIF.row.parentElement;qBody.scrollTop=Math.max(0,r.offsetTop-qBody.offsetTop-qBody.clientHeight+r.offsetHeight)}
-    if(step==='exp'){
-      if(!expNames().length)return finish();
-      let r=qExps.lastElementChild;
-      if(!r||r.querySelector('input[type=number]').value){qExpRow();r=qExps.lastElementChild}
-      G.exp=r;r.querySelector('.explbox').inputMode='none';
-    }
-    say_(HINT[step]);target().scrollIntoView({block:'nearest'});place();listen();
-  }
-  // moves on only when the present field is really filled (by voice or by tapping a list entry)
-  function check(){
-    if(!G)return;
-    if(G.step==='cr'&&qM.cr.value.trim()&&qM.ledgers().includes(qM.cr.value))return go_('narr');
-    if(G.step==='item'){
-      const row=filled().find(r=>!G.had.has(r));
-      if(row){G.row=row;go_(row.q.exp?'item':'qty')}
-    }else if(G.step==='exp'){
-      if(G.exp.querySelector('select').value)go_('expamt');
-    }else if(G.step==='expamt'){
-      if(Number(G.exp.querySelector('input[type=number]').value)>0)go_('exp');
-    }
-  }
-  function heard(text,alts){
-    const all=alts?.length?alts:[text];
-    if(mDone(all))return finish();
-    const cmd=mCmd(all);
-    if(cmd){
-      const last=filled().pop();
-      if(!last){say_('No item to change.');return listen()}
-      if(cmd==='del'){last.remove();qAmounts();return go_('item')}
-      G.row=last;return go_(cmd);
-    }
-    text=mPick(all,G.step,mNames(G.step,G.step==='exp'?G.exp.querySelector('select'):null));
-    if(text===null){say_('Not recognised. Please say it again.');return listen()}
-    const t=text.trim().replace(/[.!?]$/,'');
-    if(!t)return listen();
-    const s=G.step;
-    if(DONE.test(t)){
-      if(s==='item')return go_('exp');
-      if(s==='exp'||s==='expamt')return finish();
-    }
-    if(s==='item'){qHeard(qItem,t);check();if(G&&G.step==='item'){if(qSug.children.length)qMsg.textContent='List se number boliye, ya poora naam.';listen()}return}
-    if(s==='exp'){fill(G.exp.querySelector('select'),t);document.activeElement?.blur?.();check();if(G&&G.step==='exp')listen();return}
-    const cj=qType==='Contra'||qType==='Journal';
-    if(s==='cr'){qM.match(t);check();if(G&&G.step==='cr')listen();return}
-    if(s==='narr'){if(!DONE.test(t))qM.note.value=t;return finish()}
-    if(s==='ref'){if(!NEXT.test(t)&&!DONE.test(t))qM.ref.value=t;return go_('narr')}
-    const n=qty(t),ok=Number(n)>0;
-    if(s==='qty'||s==='rate'){
-      const box=G.row.q[s];
-      if(ok){box.value=n;G.row.oninput()}
-      if(ok||(NEXT.test(t)&&box.value))return go_(s==='qty'&&!G.row.q.rate.value?'rate':'item');
-    }else if(ok&&s==='expamt'){
-      const a=G.exp.querySelector('input[type=number]');a.value=n;a.dispatchEvent(new Event('input',{bubbles:true}));qAmounts();return check();
-    }else if(ok&&s==='mamt'){qM.amt.value=n;qM.sums();return go_(cj?'cr':'ref')}
-    say_('Samajh nahi aaya: "'+t+'". Dobara boliye.');listen();
-  }
-  const ready=window.onMicReady,result=window.onMicResult,fail=window.onMicError,denied=window.onMicDenied;
-  window.onMicReady=id=>{if(id<1000000)ready(id)};
-  window.onMicResult=(id,text,alts)=>{if(id<1000000)return result(id,text,alts);if(G&&id===job){job++;misses=0;badge.classList.remove('miclive');heard(text,alts)}};
-  window.onMicError=(id,code)=>{
-    if(id<1000000)return fail(id,code);
-    if(!G||id!==job)return;
-    badge.classList.remove('miclive');
-    if(code!==9&&code!==-1)return listen(code===8?800:code<5?2000:300);
-    G.paused=true;job++;say_('Mic ruk gaya. Dobara bolne ke liye mic dabaiye.');
-  };
-  window.onMicDenied=()=>{if(G){end('Microphone permission nahi mili.')}else denied()};
-  badge.onclick=()=>{if(!G)return;if(G.paused){misses=0;say_(HINT[G.step]);listen(0)}else{halt();G.paused=true;say_('Mic roka gaya. Chalu karne ke liye mic dabaiye.')}};
-  // start: only when the party was spoken
-  const hear=qHeard;
-  qHeard=(box,text)=>{if(box===qParty&&!G)armed=true;hear(box,text)};
-  const begin=()=>{
-    const cj=qType==='Contra'||qType==='Journal',party=qGoods()?qParty.value.trim():qM.first();
-    if(!armed||G||quick.hidden||!(cj?qM.ledgers().includes(party):qNames('party').includes(party)))return;
-    armed=false;window.qMicStop?.();
-    G={};
-    if(qGoods())go_('item');else go_('mamt');
-  };
-  window.qArm=()=>{armed=true};
-  qParty.addEventListener('input',e=>{if(e.isTrusted)armed=false});
-  // touching a field by hand, Clear, Create Invoice, another voucher type or the party mic ends the guided mic
-  quick.addEventListener('pointerdown',e=>{
-    if(!G||!e.isTrusted)return;
-    const b=e.target.closest('button');
-    if(e.target.closest('input,select,textarea')||b&&!b.closest('.qsug')&&b!==badge)end('');
-  },true);
-  document.addEventListener('visibilitychange',()=>{if(!G)return;if(document.hidden)halt();else if(!G.paused){misses=0;listen(600)}});
-  const coName=$('qco');
-  setInterval(()=>{
-    document.body.classList.toggle('qnomic',!quick.hidden);
-    // company name: top of the bill table; above the text box for Receipt, Payment, Contra and Journal
-    if(coName){const home=qGoods()?qGrid:qM.box;if(coName.parentNode!==home)home.append(coName)}
-    if(G&&(quick.hidden||G.type&&G.type!==qType))return end('');
-    mKeep('quick',!!G&&!G.paused);
-    if(G){G.type=qType;check();place()}else begin();
-  },300);
-}
+{const css=el('style');css.textContent='.gnow{outline:2px solid #16a34a!important;outline-offset:-2px;background:#f0fdf4!important}';document.head.append(css)}
 
 // New voucher screens: only the first party / ledger mic is shown; after it is spoken the mic moves field by field.
 {
@@ -2723,7 +1937,6 @@ body.qnomic #automic{display:none!important}
   const css=el('style');
   css.textContent=`:is(#s3,#money,#jv) button[aria-label^="Speak"]:not(.gparty){display:none!important}
 :is(#s3,#money,#jv) button.gparty{visibility:visible!important}
-body.vnomic #automic{display:none!important}
 #vmic{position:fixed;z-index:30;width:28px;height:28px;min-height:0;margin:0;padding:3px;border:1px solid var(--mc,#e53935);border-radius:50%;background:#fff;line-height:0;box-shadow:0 1px 4px #0004}
 #vmic.miclive{--mc:#16a34a}
 #vhint{position:fixed;z-index:29;left:8px;right:8px;bottom:8px;margin:0;padding:10px 12px;border:2px solid #16a34a;border-radius:10px;background:#fff;color:#111;font-size:14px;box-shadow:0 4px 12px #0003}`;
@@ -2735,7 +1948,7 @@ body.vnomic #automic{display:none!important}
   let G=null,armed=false,job=base,timer=0,misses=0,hintT=0;
   const DONE=/^(bas|bus|बस|khatam|khatm|खत्म|done|finish|stop|ho ?gaya|complete|no|nahi|nahin|नहीं)$/i,NEXT=/^(next|skip|ok|okay|theek|thik|ठीक|aage|आगे|same|sahi)$/i;
   const say_=(m,ms)=>{clearTimeout(hintT);hint.textContent=m;hint.hidden=!m;if(ms)hintT=setTimeout(()=>hint.hidden=true,ms)};
-  const screen=()=>quick.hidden?screenNow():null;
+  const screen=()=>screenNow();
   setInterval(()=>mKeep('new',!!G&&!G.paused),500);
   const picked=()=>S.items.filter(i=>i.item!=='').length;
   const cell=f=>G.row.querySelector(`[data-f=${f}]`);
@@ -2760,9 +1973,9 @@ body.vnomic #automic{display:none!important}
     badge.style.left=Math.max(2,narrow?r.left-26:r.right-30)+'px';
     badge.style.top=r.top+Math.max(0,(Math.min(r.height,48)-28)/2)+'px';
   }
-  function halt(){clearTimeout(timer);job++;if(G){Android.stopListening();badge.classList.remove('miclive')}}
+  function halt(){clearTimeout(timer);job++;if(G)Android.stopListening()}
   function listen(delay=350){
-    clearTimeout(timer);const id=++job;
+    clearTimeout(timer);const id=++job;if(G&&!G.paused)badge.classList.add('miclive');
     timer=setTimeout(()=>{if(!G||id!==job)return;G.paused=false;badge.classList.add('miclive');window.Android.hints?.(JSON.stringify(G.step==='item'?qNames('item').slice(0,500):[]));Android.listen(/narr|note/.test(G.step)?cfg.lang:'en-IN',id)},delay);
   }
   function end(msg){
@@ -2853,7 +2066,7 @@ body.vnomic #automic{display:none!important}
   const ready=window.onMicReady,result=window.onMicResult,fail=window.onMicError,denied=window.onMicDenied;
   window.onMicReady=id=>{if(id<base)ready(id)};
   window.onMicResult=(id,text,alts)=>{
-    if(id>=base){if(G&&id===job){job++;misses=0;badge.classList.remove('miclive');heard(text,alts)}return}
+    if(id>=base){if(G&&id===job){job++;misses=0;heard(text,alts)}return}
     // speech typed by the auto mic into a party box picks the name itself
     const box=document.activeElement;
     if(!G&&screen()&&FIRST.includes(box?.id)&&text){
@@ -2865,12 +2078,14 @@ body.vnomic #automic{display:none!important}
   window.onMicError=(id,code)=>{
     if(id<base)return fail(id,code);
     if(!G||id!==job)return;
-    badge.classList.remove('miclive');
-    if(code!==9&&code!==-1)return listen(code===8?800:code<5?2000:300);
-    G.paused=true;job++;say_('Mic ruk gaya. Dobara bolne ke liye mic dabaiye.');
+    if(code!==9&&code!==-1){if(code<5){listen(2000);badge.classList.remove('miclive')}else listen(code===8?800:300);return}
+    badge.classList.remove('miclive');G.paused=true;job++;say_('Mic ruk gaya. Dobara bolne ke liye mic dabaiye.');
   };
   window.onMicDenied=()=>{if(G)end('Microphone permission nahi mili.');else denied()};
-  badge.onclick=()=>{if(!G)return;if(G.paused){misses=0;say_(STEP[G.step][1]);listen(0)}else{halt();G.paused=true;say_('Mic roka gaya. Chalu karne ke liye mic dabaiye.')}};
+  badge.onclick=()=>{if(!G)return;if(G.paused){misses=0;say_(STEP[G.step][1]);listen(0)}else{halt();G.paused=true;say_('Mic roka gaya. Chalu karne ke liye mic dabaiye.');badge.classList.remove('miclive')}};
+  // the moment an item is chosen (voice or tap) the mic moves to its quantity, without waiting for the timer
+  window.vPicked=row=>{if(G&&!G.det&&G.step==='item'){G.row=row;go_('qty')}};
+  window.vArm=()=>{armed=true};
   // start only when the first name was spoken
   const prev=fill;
   fill=(x,said)=>{if(!G&&screen()&&[$('party'),$('mparty'),$('jdr')].includes(x))armed=true;prev(x,said)};
@@ -2878,8 +2093,36 @@ body.vnomic #automic{display:none!important}
   document.addEventListener('pointerdown',e=>{
     if(!e.isTrusted)return;
     if(e.target.closest('.gparty')){armed=false;return end('')}
-    if(G&&!e.target.closest('.sg,#explist,#vmic')&&e.target.closest('input,select,textarea,button'))end('');
+    const x=e.target.closest('input,select,textarea');
+    if(x&&isField(x)){window.vTap={x,at:Date.now()};if(G)detour(x);return}
+    if(G&&!e.target.closest('.sg,#explist,#vmic,#vdone')&&!drops().some(d=>d?.contains(e.target))&&e.target.closest('input,select,textarea,button'))end('');
   },true);
+  document.addEventListener('input',e=>{if(e.isTrusted&&G?.det?.x===e.target)G.det.typed=true},true);
+  const isField=x=>!!x.closest?.('#s3,#money,#jv')&&!x.readOnly&&!['checkbox','radio','file','button','submit'].includes(x.type);
+  const drops=()=>['fparty','fmparty'].map(i=>$(i).closest('label')?.nextElementSibling);
+  const isFilled=x=>x._voice?!!x._voice.value:x.dataset.f==='name'?parseItems(cfg.items).some(i=>i.name===x.value):x.value.trim()!=='';
+  function detour(x){
+    const own=G.det?G.det.own&&G.det.x===x:x===target();
+    halt();G.det={x,own,before:x.value,gone:0};badge.hidden=true;say_('');
+    for(const y of document.querySelectorAll(':is(#s3,#money,#jv) .gnow'))y.classList.remove('gnow');
+  }
+  // back to where the mic was; if that very field has just been filled, move on from it
+  function back(){
+    const d=G.det;G.det=null;window.qMicStop?.();
+    const s=G.step,done=d.own&&d.x.isConnected&&isFilled(d.x);
+    if(['qty','rate','gst'].includes(s)&&!G.row.isConnected)return go_('item');
+    if(s==='item'){if(picked()>G.had){G.row=[...grid.children].filter(r=>isFilled(r.querySelector('[data-f=name]'))).pop()||G.row;return go_('qty')}return go_('item')}
+    if(done&&s==='qty')return afterQty();
+    if(done&&(s==='rate'||s==='gst'))return go_('item');
+    if(done&&{mamt:'mref',mref:'mnote',jamt:'jcr'}[s])return go_({mamt:'mref',mref:'mnote',jamt:'jcr'}[s]);
+    go_(s);
+  }
+  window.vHeard=x=>{if(G?.det?.x===x&&isFilled(x))back()};
+  function watch(){
+    const d=G.det,a=document.activeElement;
+    if(a===d.x){d.gone=0;if(!d.typed&&d.x.value!==d.before&&isFilled(d.x))back();return}
+    if(++d.gone>1)back(); // the field was left (two ticks, so that a tap on its list is finished)
+  }
   document.addEventListener('visibilitychange',()=>{if(!G)return;if(document.hidden)halt();else if(!G.paused){misses=0;listen(600)}});
   let at='';
   setInterval(()=>{
@@ -2887,7 +2130,7 @@ body.vnomic #automic{display:none!important}
     document.body.classList.toggle('vnomic',!!s);
     if(now!==at){at=now;armed=false;end('')}
     if(!s||!$('modal').hidden)return end('');
-    if(G){check();return place()}
+    if(G){if(G.det)return watch();check();return place()}
     if(armed&&selected()){
       armed=false;window.qMicStop?.();document.activeElement?.blur?.();G={};
       go_(s.id==='s3'?'item':s.id==='money'?'mamt':'jamt');
@@ -5497,7 +4740,6 @@ var qrcode = function() {
 
   // lines on the bill being made now
   function lines(){
-    if(!quick.hidden)return qType==='Sales'?qRowsNow().filter(q=>!q.exp).map(q=>[q.name.value.trim(),Number(q.qty.value),Number(q.rate.value)]):[];
     if(S.type!=='Sales')return [];
     const stock=parseItems(cfg.items);
     return S.items.filter(i=>i.item!=='').map(i=>[stock[i.item]?.name,Number(i.qty),Number(i.rate)]);
@@ -5514,7 +4756,7 @@ var qrcode = function() {
 
   const tried=new Set();
   setInterval(async()=>{
-    if(!load('auto','')||busy||document.hidden||!quick.hidden||screenNow())return;
+    if(!load('auto','')||busy||document.hidden||screenNow())return;
     const sent=load('sent',[]),r=rows().find(r=>r.company===cfg.company&&r.status==='pending'&&!r.error&&!tried.has(r.id)&&!sent.includes(vkey(r)));
     if(!r)return;
     busy=true;
@@ -5523,49 +4765,18 @@ var qrcode = function() {
   },60000);
 }
 
-// Easy mode: big New Bill, favourites, repeat last bill, simple menu, Hindi, large text, guide, Tally dot
+// Easy mode: simple menu, Hindi, large text, guide, Tally dot
 {
   const css=el('style');document.head.append(css);
   css.textContent=`#qhome{display:block;width:100%;min-height:72px;font-size:20px;font-weight:700;margin:0 0 12px}
 .favs{display:flex;flex-wrap:wrap;gap:6px;margin:6px 10px}.favs button{width:auto;margin:0;padding:8px 12px;font-size:14px}
 #tdot{position:fixed;z-index:3;left:50%;transform:translateX(-50%);top:env(safe-area-inset-top,0px);font-size:11px;font-weight:700;padding:1px 8px;border-radius:0 0 8px 8px;background:#fff;pointer-events:none}
 body.simple #drawer .dgrp:nth-of-type(2),body.simple #drawer .dgrp:nth-of-type(3),body.simple #drawer [data-go]:not([data-go=navhome],[data-go=Sales],[data-go=navmoney],[data-go=navtools],[data-go=navhist],[data-go=gear]){display:none}`;
-  const mine=()=>rows().filter(r=>r.company===cfg.company&&r.d.type==='Sales'&&r.status!=='cancelled');
-
-  const sale=()=>{openQuick();if(quick.hidden)return;qPick('Sales')};
-  qHome.id='qhome';
-
-  // favourites: the items sold most often from this app
-  const favs=el('div');favs.className='favs';qHome.after(favs);
-  function drawFavs(){
-    const n={};for(const r of mine())for(const i of r.c.items||[])n[i.name]=(n[i.name]||0)+1;
-    favs.replaceChildren(...Object.keys(n).sort((a,b)=>n[b]-n[a]).slice(0,8).map(name=>{
-      const b=el('button','sec','+ '+name);b.type='button';b.onclick=()=>{if(busy)return;sale();if(!quick.hidden)qAddItem(name)};return b}));
-  }
-
-  // repeat the last bill of the chosen party, dated today, to check before posting
-  const again=el('button','sec','↻ Repeat last bill');again.type='button';again.hidden=true;again.style.cssText='margin:6px 10px;width:auto';
-  quick.prepend(again);
-  let last=null;
-  again.onclick=()=>{
-    if(busy||!last)return;
-    window.qMicStop?.();quick.hidden=true;
-    editRow({...last,id:0,no:'',vchid:0,d:{...last.d,date:today(),ref:'',refDate:'',vno:''}});S.saved=false;
-    say('Last bill copied. Check rates, then create the invoice.');
-  };
-  let party='';
-  setInterval(()=>{
-    const p=!quick.hidden&&qType==='Sales'?qParty.value.trim():'';
-    if(p===party)return;party=p;last=null;
-    if(p)last=mine().filter(r=>r.c.party.name===p).sort((a,b)=>b.d.date.localeCompare(a.d.date)||b.id-a.id)[0]||null;
-    again.hidden=!last;
-  },600);
-
   // Hindi labels for the menu and main buttons
-  const HI={'Home':'होम','Transaction':'लेन-देन','Creation':'नया बनाएँ','Alter':'बदलें','More':'और','Sale':'बिक्री','Purchase':'खरीद','Debit Note':'डेबिट नोट','Credit Note':'क्रेडिट नोट','Sales Order':'बिक्री ऑर्डर','Purchase Order':'खरीद ऑर्डर','Receipt / Payment':'रसीद / भुगतान','Contra / Journal':'कॉन्ट्रा / जर्नल','Reports':'रिपोर्ट','History':'पुराने बिल','Settings':'सेटिंग','All ledgers (Tally)':'सभी खाते (Tally)','All items (Tally)':'सभी सामान (Tally)',"Today's summary":'आज का हिसाब','Low stock':'कम स्टॉक','Post all pending':'सभी बाकी भेजें','Easy settings':'आसान सेटिंग','Setup guide':'शुरू करने की मदद','↻ Repeat last bill':'↻ पिछला बिल दोहराएँ'};
+  const HI={'Home':'होम','Transaction':'लेन-देन','Creation':'नया बनाएँ','Alter':'बदलें','More':'और','Sale':'बिक्री','Purchase':'खरीद','Debit Note':'डेबिट नोट','Credit Note':'क्रेडिट नोट','Sales Order':'बिक्री ऑर्डर','Purchase Order':'खरीद ऑर्डर','Receipt / Payment':'रसीद / भुगतान','Contra / Journal':'कॉन्ट्रा / जर्नल','Reports':'रिपोर्ट','History':'पुराने बिल','Settings':'सेटिंग','All ledgers (Tally)':'सभी खाते (Tally)','All items (Tally)':'सभी सामान (Tally)',"Today's summary":'आज का हिसाब','Low stock':'कम स्टॉक','Post all pending':'सभी बाकी भेजें','Easy settings':'आसान सेटिंग','Setup guide':'शुरू करने की मदद'};
   function language(){
     const hi=load('hindi','')==='1';
-    for(const x of [again,...document.querySelectorAll('#drawer button,#drawer summary')]){
+    for(const x of document.querySelectorAll('#drawer button,#drawer summary')){
       const t=x.firstChild;if(!t||t.nodeType!==3)continue;
       x.dataset.en=x.dataset.en||t.textContent;t.textContent=hi&&HI[x.dataset.en]||x.dataset.en;
     }
@@ -5593,21 +4804,8 @@ body.simple #drawer .dgrp:nth-of-type(2),body.simple #drawer .dgrp:nth-of-type(3
     view.append(el('p','','3. Load parties and items from Tally.'));
     act('Load from Tally',()=>{view.hidden=true;sync()});
     view.append(el('p','','4. Make your first bill. Allow the microphone when asked.'));
-    act('New Bill',()=>{view.hidden=true;sale();setTimeout(()=>quick.querySelector('[aria-label="Speak party"]')?.click(),400)});
+    act('New Bill',()=>{view.hidden=true;reset();choose('Sales');list()});
   }
-  // after a bill made from Quick Bill: a fresh Quick Bill with the party mic on
-  const done=el('div');done.id='qdone';done.hidden=true;done.style.cssText='flex:none;margin:0 8px 8px;padding:8px 10px;background:#fff;border:1px solid var(--pri);border-radius:10px;font-weight:700';
-  qTypes.after(done);
-  window.qNext=(msg,bill)=>{
-    if(!window.qFrom)return;openQuick();if(quick.hidden)return;qClear.onclick();
-    done.replaceChildren(el('div','',msg));done.hidden=false;
-    if(bill){const b=el('button','','🖨 Pichhla bill dekhein / Print');b.type='button';b.style.marginTop='6px';
-      b.onclick=()=>{if(busy)return;window.qMicStop?.();quick.hidden=true;reset();Object.assign(S,{type:bill.d.type,view:bill,number:bill.no,vchid:bill.vchid,dbid:bill.dbid});show(5);$('final').innerHTML=invoice(bill.c,bill.d,bill.no);$('renum').hidden=!!bill.no||!bill.vchid;translate()};
-      done.append(b)}
-    setTimeout(()=>{if(quick.hidden)return;window.qMicStop?.();quick.querySelector('[aria-label="Speak party"]')?.click()},600);
-  };
-  {const build=qBuild;qBuild=async()=>{done.hidden=true;await build();if(quick.hidden)window.qFrom=true}}
-
   const more=[...document.querySelectorAll('#drawer .dgrp')].find(d=>d.querySelector('#ledopen'));
   for(const [t,f] of [['Easy settings',easy],['Setup guide',guide]]){
     const b=el('button','',t);b.type='button';b.onclick=()=>{drawer(false);f()};more.append(b);
@@ -5621,7 +4819,7 @@ body.simple #drawer .dgrp:nth-of-type(2),body.simple #drawer .dgrp:nth-of-type(3
     dot.textContent=ok?'● Tally connected':'● Tally not connected';dot.style.color=ok?'#15803d':'#c62828';
   };
   setInterval(ping,30000);ping();
-  apply();drawFavs();setInterval(()=>{if(!$('s1').hidden)drawFavs()},15000);
+  apply();
   if(!load('guided','')&&!cfg.company)guide();
 }
 
@@ -5637,23 +4835,6 @@ window.onRestore=async text=>{try{
   if(!cfg.company&&b.cfg){Object.assign(cfg,b.cfg);store('cfg',cfg);SHOWN.forEach(f=>$('s_'+f[0]).value=cfg[f[0]]??'');reset()}
   history_();say(add.length+' voucher(s) restored');
 }catch(e){say('This is not a valid backup file')}};
-
-qTypes.style.cssText+=';flex-wrap:nowrap;overflow-x:auto;flex:none';for(const b of qTypes.children)b.style.cssText+=';flex:none;min-height:40px';
-
-const fin=el('div'),cash=el('button','','Cash Sale');fin.style.cssText='font-weight:700;font-size:18px;text-align:right;padding:8px 10px';cash.type='button';cash.style.cssText='width:auto;align-self:flex-start;flex:none';
-qGrid.after(fin);qTypes.after(cash);
-const show=()=>{
-  const goods=!isMoney(qType)&&!qGrid.hidden;fin.hidden=!goods;cash.hidden=qType!=='Sales';
-  if(!goods)return;
-  try{const p=qParse(),c=compute({type:qType,party:String(p.party),date:today(),items:p.items,expenses:[...p.exp,...qExtra(qType).exp]},cfg);
-    fin.textContent=c.items.length?'Total with GST: ₹'+c.total.toFixed(2)+(c.noGst.length?' (some items have no GST rate)':''):''}catch(e){fin.textContent=''}
-};
-cash.onclick=()=>{
-  if(!cfg.cash)return qMsg.textContent='Set the Cash ledger in Settings first';
-  if(!parseParties(cfg.parties).some(p=>p.name===cfg.cash)){cfg.parties=[cfg.parties,[cfg.cash,cfg.state,'','','No'].join(' | ')].filter(Boolean).join('\n');store('cfg',cfg)}
-  qSetParty({name:cfg.cash});show();
-};
-setInterval(()=>{if(!quick.hidden)show()},600);
 
 const test=el('button','sec','Test Tally connection'),out=el('p');test.type='button';$('fields').after(test,out);
 test.onclick=async()=>{
@@ -5765,9 +4946,7 @@ const offer=()=>{const s=partySel(),t=el('textarea');t.placeholder='Naye rate ya
 const p=document.getElementById('pending'),g=p.cloneNode(false),h=p.firstChild.cloneNode(false);g.id='biztools';h.textContent='Business tools';g.append(h);
 for(const [t,f] of [['Cash milaan',cash],['Udhaar limit',limit],['Purane grahak',away],['Item report',top],['Offer bhejein',offer]])g.append(btn(t,()=>{drawer(false);f()}));
 p.before(g);
-for(const t of ['Quotation/Estimate se sale bill','Delivery Challan','Kharche ke saath bill ki photo','Barcode se stock ginti'])p.querySelector('ol').append(el('li','',t));
-const w=el('div');w.style.cssText='color:var(--bad);white-space:pre-line;padding:0 10px;font-weight:700';qGrid.after(w);
-setInterval(()=>{if(quick.hidden||qType!=='Sales'){w.textContent='';return}try{const q=qParse(),c=compute({type:'Sales',party:String(q.party),date:today(),items:q.items,expenses:[]},cfg);w.textContent=bizWarn(c,'Sales')}catch(e){}},800);
+for(const t of ['Quotation/Estimate se sale bill','Delivery Challan','Kharche ke saath bill ki photo','Stock ginti'])p.querySelector('ol').append(el('li','',t));
 }
 
 // v135: quotation, challan, bill photo, stock count (kept on this phone)
@@ -5782,7 +4961,8 @@ const keep=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}cat
 const doc=kind=>{
   const key='doc_'+kind,p=sel(parseParties(cfg.parties).map(x=>[x.name,x.name])),it=sel(items()),q=input('Qty','number'),r=input('Rate','number'),lines=[],now=el('p'),old=el('div');
   const text=d=>`${cfg.company}\n${kind} ${d.date.split('-').reverse().join('-')}\n${d.party}\n`+d.lines.map(l=>`${l.name}: ${l.qty} x ${l.rate}`).join('\n')+`\nTotal (GST alag): ₹${d.lines.reduce((s,l)=>s+l.qty*l.rate,0).toFixed(2)}`;
-  const bill=d=>{box.hidden=true;openQuick();qPick('Sales');qSetParty({name:d.party});for(const l of d.lines){qAddItem(l.name);const row=qRowsNow().filter(x=>x.name.value===l.name).pop();if(row){row.qty.value=l.qty;row.rate.value=l.rate;row.rate.dispatchEvent(new Event('input',{bubbles:true}))}}};
+  const bill=d=>{box.hidden=true;reset();choose('Sales');const st=parseItems(cfg.items),i=parseParties(cfg.parties).findIndex(x=>x.name===d.party);$('party').value=i<0?'':String(i);
+    S.items=d.lines.map(l=>{const k=st.findIndex(x=>x.name===l.name);return{heard:l.name,item:k<0?'':String(k),qty:l.qty,rate:l.rate,gst:st[k]?.gst??''}});list()};
   const list=()=>{old.innerHTML='';for(const d of load(key,[])){const c=el('div');c.className='card';c.append(el('p','',text(d)),btn('WhatsApp',()=>waSend(d.party,text(d))),btn('Sale bill banayein',()=>bill(d)),btn('Delete',()=>{keep(key,load(key,[]).filter(x=>x.id!==d.id));list()}));old.append(c)}};
   show(kind,p,it,q,r,btn('Item jodein',()=>{if(!(+q.value>0&&+r.value>0))return;lines.push({name:it.value,qty:+q.value,rate:+r.value});q.value=r.value='';now.textContent=lines.map(l=>`${l.name}: ${l.qty} x ${l.rate}`).join('\n')}),now,
     btn('Save',()=>{if(!lines.length||!p.value)return;if(keep(key,[{id:Date.now(),date:today(),party:p.value,lines:[...lines]},...load(key,[])])){lines.length=0;now.textContent='';list()}}),old);list()};
@@ -5794,11 +4974,10 @@ const photos=()=>{
     Android.takePhoto()};
   show('Kharche ki photo (sirf is phone par, aakhri 30)',v,btn('Photo lein',snap),all);list()};
 const count=()=>{
-  const it=sel(items()),code=input('Barcode','text'),out=el('div'),n=load('count',{});
+  const it=sel(items()),out=el('div'),n=load('count',{});
   const draw=(stock)=>{out.textContent='';for(const [name,q] of Object.entries(n))out.append(el('p','',`${name}: gina ${q}`+(stock?` | Tally ${stock[name]??'?'}`:'')))};
-  const add=()=>{const map=load('barcodes',{}),c=code.value.trim();if(c&&map[c])it.value=map[c];else if(c)keep('barcodes',{...map,[c]:it.value});n[it.value]=(n[it.value]||0)+1;keep('count',n);code.value='';draw()};
-  const scan=()=>{const was=window.onScan;window.onScan=c=>{window.onScan=was;code.value=c;const m=load('barcodes',{})[c];if(m){it.value=m;add()}else say('Naya barcode: item chunkar +1 dabayein')};Android.scan()};
-  show('Stock ginti',btn('Scan',scan),code,it,btn('+1',add),btn('Tally stock se milayein',async()=>{try{const s={};for(const e of await query('StockItem','NAME,CLOSINGBALANCE'))s[e.getAttribute('NAME')]=val(e,'CLOSINGBALANCE');draw(s)}catch(e){out.textContent=e.message}}),btn('Ginti saaf karein',()=>{for(const k in n)delete n[k];keep('count',n);draw()}),out);draw()};
+  const add=()=>{if(!it.value)return;n[it.value]=(n[it.value]||0)+1;keep('count',n);draw()};
+  show('Stock ginti',it,btn('+1',add),btn('Tally stock se milayein',async()=>{try{const s={};for(const e of await query('StockItem','NAME,CLOSINGBALANCE'))s[e.getAttribute('NAME')]=val(e,'CLOSINGBALANCE');draw(s)}catch(e){out.textContent=e.message}}),btn('Ginti saaf karein',()=>{for(const k in n)delete n[k];keep('count',n);draw()}),out);draw()};
 for(const [t,f] of [['Quotation',()=>doc('Quotation')],['Delivery Challan',()=>doc('Delivery Challan')],['Kharche ki photo',photos],['Stock ginti',count]])g.append(btn(t,()=>{drawer(false);f()}));
 for(const li of [...document.querySelectorAll('#pending li')])if(/Quotation|Delivery Challan|bill ki photo|stock ginti/.test(li.textContent))li.remove();
 }
@@ -5806,5 +4985,40 @@ for(const li of [...document.querySelectorAll('#pending li')])if(/Quotation|Deli
 // v136: updated Pending Work list
 {
 const ol=document.querySelector('#pending ol');ol.innerHTML='';
-for(const t of ['Pending bills se receipt aur due date reminder','Batch/expiry aur multi-godown','Cess, TCS/TDS, cost centre, alternate unit','Posted voucher ko app se edit karna','Party-wise rate aur discount scheme','Invoice PDF party ke number par','Party balance, stock aur last rate ek jagah','Dashboard mein cash/bank aur low stock','UPI QR ka sudhaar','Salesman ka alag login','Poora "Tally jodo" wizard','Kam rate aur udhaar limit warning ke liye Tally se rate/balance','Quotation aur Challan Tally mein post karna','Quotation aur Challan ke total mein GST','Kharche ki photo backup mein shamil karna','Release signing','Code ki safai','E-invoice aur e-way bill','Test: APK phone par install karke','Test: dobara Post par Day Book mein ek hi entry','Test: Cash Sale Tally mein sahi post ho','Test: WhatsApp aur auto backup','Test: camera, barcode scanner aur Tally stock milaan'])ol.append(el('li','',t));
+for(const t of ['Pending bills se receipt aur due date reminder','Batch/expiry aur multi-godown','Cess, TCS/TDS, cost centre, alternate unit','Posted voucher ko app se edit karna','Party-wise rate aur discount scheme','Invoice PDF party ke number par','Party balance, stock aur last rate ek jagah','Dashboard mein cash/bank aur low stock','UPI QR ka sudhaar','Salesman ka alag login','Poora "Tally jodo" wizard','Kam rate aur udhaar limit warning ke liye Tally se rate/balance','Quotation aur Challan Tally mein post karna','Quotation aur Challan ke total mein GST','Kharche ki photo backup mein shamil karna','Release signing','Code ki safai','E-invoice aur e-way bill','Test: APK phone par install karke','Test: dobara Post par Day Book mein ek hi entry','Test: Cash Sale Tally mein sahi post ho','Test: WhatsApp aur auto backup','Test: camera aur Tally stock milaan'])ol.append(el('li','',t));
+}
+
+// Cash Sale beside the party, and after a bill a new one opens with the mic on
+{
+  const css=el('style');css.textContent=`body #tsheet .tline #cashsale.cs{visibility:visible!important;display:inline-block;min-width:max-content!important;position:static!important;flex:none;width:max-content!important;height:auto!important;min-height:0;margin:0 0 0 6px!important;padding:8px 12px!important;border:1px solid var(--pri,#0f7b5f);border-radius:8px;background:#fff;color:var(--pri,#0f7b5f);font-size:13px;font-weight:700;white-space:nowrap!important}
+#cashsale[hidden]{display:none!important}
+#vdone{margin:6px 8px;padding:8px 10px;background:#fff;color:#111;border:1px solid #16a34a;border-radius:10px;font-weight:700;font-size:14px}#vdone button{width:auto;min-height:0;margin:6px 6px 0 0;padding:7px 12px;font-size:13px}@media print{#vdone{display:none}}`;
+  document.head.append(css);
+  const cash=el('button','','Cash Sale');cash.id='cashsale';cash.className='cs';cash.type='button';$('fparty').parentNode.after(cash);cash.parentNode.style.cssText+=';display:flex;align-items:center';$('fparty').parentNode.style.cssText+=';flex:1;min-width:0';
+  cash.onclick=e=>{
+    e.preventDefault();if(busy)return;
+    if(!cfg.cash)return say('Set the Cash ledger in Settings first');
+    if(!parseParties(cfg.parties).some(p=>p.name===cfg.cash)){cfg.parties=[cfg.parties,[cfg.cash,cfg.state,'','','No'].join(' | ')].filter(Boolean).join('\n');store('cfg',cfg)}
+    window.qMicStop?.();document.activeElement?.blur?.();
+    opts($('party'),parseParties(cfg.parties));$('party').value=String(parseParties(cfg.parties).findIndex(p=>p.name===cfg.cash));
+    $('party').dispatchEvent(new Event('change'));window.vArm();
+  };
+  setInterval(()=>{cash.hidden=S.type!=='Sales'},300);
+
+  const done=el('div');done.id='vdone';done.hidden=true;let timer=0;
+  window.vNext=(type,msg,bill)=>{
+    reset();
+    if(type==='Contra'||type==='Journal'){journal();$('jtype').value=type;$('jtype').dispatchEvent(new Event('change'))}
+    else if(isMoney(type)){money();$('mtype').value=type;$('mtype').dispatchEvent(new Event('change'))}
+    else{choose(type);list()}
+    const screen=screenNow();if(!screen)return;
+    done.replaceChildren(el('div','',msg));done.hidden=false;
+    if(bill){const b=el('button','','🖨 Pichhla bill dekhein / Print');b.type='button';
+      b.onclick=()=>{if(busy)return;window.qMicStop?.();done.hidden=true;reset();Object.assign(S,{type:bill.d.type,view:bill,number:bill.no,vchid:bill.vchid,dbid:bill.dbid});show(5);$('final').innerHTML=invoice(bill.c,bill.d,bill.no);$('renum').hidden=!!bill.no||!bill.vchid;translate()};
+      done.append(b)}
+    const x=el('button','sec','✕');x.type='button';x.onclick=()=>done.hidden=true;done.append(x);
+    if(screen.id==='s3')$('tsheet').querySelector('.tbar').after(done);else screen.prepend(done);
+    clearTimeout(timer);timer=setTimeout(()=>done.hidden=true,30000);
+    setTimeout(()=>{if(screenNow()!==screen||busy)return;window.qMicStop?.();$({s3:'fparty',money:'fmparty',jv:'jdr'}[screen.id]).nextElementSibling?.click()},600);
+  };
 }
