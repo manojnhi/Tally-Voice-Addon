@@ -151,7 +151,7 @@ const GST_MODES=[['common','Common'],['half','Rate-wise']];
 const fieldHtml=f=>f[0]==='gstMode'?`<label>${f[1]}<select id="s_gstMode">${GST_MODES.map(m=>`<option value="${m[0]}">${m[1]}</option>`).join('')}</select></label>`:`<label>${f[1]}<input id="s_${f[0]}" ${f[0]==='gemini'?'type="password"':''}></label>`;
 $('fields').innerHTML=BASIC.map(k=>fieldHtml(SHOWN.find(f=>f[0]===k))).join('')+'<details><summary>Advanced Settings</summary><p></p>'+SHOWN.filter(f=>!BASIC.includes(f[0])).map(fieldHtml).join('')+'</details>';
 SHOWN.forEach(f=>$('s_'+f[0]).value=cfg[f[0]]);
-document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{if(S.type!==b.dataset.t)transcript='';choose(b.dataset.t);list()});
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{choose(b.dataset.t);list()});
 document.querySelectorAll('.back').forEach(b=>b.onclick=()=>goBack());
 $('n2').onclick=()=>{const p=parseParties(cfg.parties)[num($('party').value)];if(!p||!p.state)return say('Select a party (its state must be set)');if(!validDate($('date').value))return say('Enter the date');list();show(3)};
 $('item').onchange=()=>{const m=parseItems(cfg.items)[num($('item').value)];$('gst').value=m?m.gst:''};
@@ -229,7 +229,7 @@ function drawer(open){$('drawer').classList.toggle('open',open);$('shade').hidde
 $('burger').onclick=()=>{if(!busy)drawer(true)};$('shade').onclick=()=>drawer(false);
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{const go=b.dataset.go;drawer(false);if(busy)return;
   if(!TYPES.includes(go))return $(go).onclick();
-  if(step===5)reset();if(S.type!==go)transcript='';choose(go);list()});
+  if(step===5)reset();choose(go);list()});
 const rows=()=>JSON.parse(Android.dbAll()).map(r=>({...JSON.parse(r.data),id:r.id,status:r.status}));
 const uidFor=(id,d)=>d.uid||(d.uid=(+id&&rows().find(r=>String(r.id)===String(id))?.d.uid)||'mp-'+Date.now().toString(36)+Math.random().toString(36).slice(2,10));
 const dbPut=(id,status,v)=>(uidFor(id,v.d),Android.dbSave(String(id||0),status,JSON.stringify({company:v.company,d:v.d,c:v.c,no:v.no||'',vchid:v.vchid||0,error:v.error||''})));
@@ -276,7 +276,7 @@ function history_(){
     if(r.status==='pending'){button('Edit',()=>editRow(r));const x=document.createElement('label');x.innerHTML='<input type="checkbox" style="width:auto"> Select';
       x.firstChild.onchange=e=>{e.target.checked?picked.add(r.id):picked.delete(r.id);$('postsel').disabled=!picked.size};el.prepend(x)}
     if(r.status==='unknown')button('Mark posted',()=>{dbPut(r.id,'posted',r);history_()});
-    if(r.status==='posted')button('Print',()=>{reset();Object.assign(S,{type:r.d.type,view:r,number:r.no,vchid:r.vchid,dbid:r.id});show(5);$('final').innerHTML=invoice(r.c,r.d,r.no);$('renum').hidden=!!r.no||!r.vchid;translate()});
+    if(r.status==='posted')button('Print',()=>{park();reset();Object.assign(S,{type:r.d.type,view:r,number:r.no,vchid:r.vchid,dbid:r.id});show(5);$('final').innerHTML=invoice(r.c,r.d,r.no);$('renum').hidden=!!r.no||!r.vchid;translate()});
     button('Delete',async()=>{if(await ask('Remove from this app only (not from Tally)?')){Android.dbDelete(r.id);history_()}});
     $('hlist').append(el);
   }
@@ -304,7 +304,7 @@ async function saveMoney(post){
   if(!party||!(amt>0&&isFinite(amt))||!validDate($('mdate').value))return say('Select a party and enter a valid date and amount');
   const d={type:$('mtype').value,mode:$('mmode').value,date:$('mdate').value,ref:$('mref').value.trim(),narration:$('mnote').value.trim()};
   const id=+dbPut(mid,'pending',{company:cfg.company,d,c:{party,items:[],taxes:{},subtotal:amt,total:amt}});
-  const isNew=!mid;history_();say('Voucher saved');if(post)await postMany(rows().filter(r=>+r.id===id));
+  const isNew=!mid;clearAcc('money');history_();say('Voucher saved');if(post)await postMany(rows().filter(r=>+r.id===id));
   const done=post&&rows().find(r=>+r.id===id)?.status==='posted';
   if(post&&!done)return; // not posted: stay on History so the reason stays visible
   if(isNew)vNext(d.type,`${done?'✅ Voucher ban gaya':'💾 Voucher save ho gaya'}: ${party.name}, ₹${amt.toFixed(2)}`);
@@ -312,7 +312,7 @@ async function saveMoney(post){
 $('navmoney').onclick=()=>money();$('msave').onclick=()=>saveMoney(false);$('mpost').onclick=()=>saveMoney(true);
 function editRow(r){
   if(r.d.cr)return journal(r);if(isMoney(r.d.type))return money(r);
-  reset();const ps=parseParties(cfg.parties),st=parseItems(cfg.items),find=(a,n)=>{const i=a.findIndex(x=>x.name===n);return i<0?'':String(i)};
+  if(S.dbid!==r.id)park();reset();const ps=parseParties(cfg.parties),st=parseItems(cfg.items),find=(a,n)=>{const i=a.findIndex(x=>x.name===n);return i<0?'':String(i)};
   S.dbid=r.id;S.saved=true;S.type=r.d.type;S.items=r.c.items.map(i=>({heard:i.name,item:find(st,i.name),qty:i.qty,rate:i.rate,gst:i.gst,disc:i.disc||''}));
   $('vno').value=r.d.vno||'';$('freight').value=$('fgst').value='';S.exp=(r.d.expenses||[]).map(e=>({...e}));if(num(r.d.freight)>0)S.exp.push({ledger:cfg.freightLedger,amount:r.d.freight,withGst:true,gst:r.d.freightGst||0});
   transcript=r.d.narration;$('party').value=find(ps,r.c.party.name);$('date').value=r.d.date;$('ref').value=r.d.ref||'';$('refDate').value=r.d.refDate||'';
@@ -359,13 +359,13 @@ $('addparty').onclick=()=>run(async()=>{
   const name=field($('pname').value),group=$('pgroup').value,state=field($('pst').value)||cfg.state,gstin=field($('pgst').value).toUpperCase(),list=parseParties(cfg.parties);
   if(!name||exists(list,name))throw new Error('Enter a new party name');
   await createMaster(`<LEDGER NAME="${esc(name)}" ACTION="Create">${tag('NAME',name)}${tag('PARENT',group)}${tag('ISBILLWISEON','Yes')}${tag('COUNTRYNAME','India')}${tag('LEDSTATENAME',state)}${gstin?tag('PARTYGSTIN',gstin):''}</LEDGER>`);
-  list.push({name,state,aliases:[],gstin,billwise:'Yes'});cfg.parties=partyText(list);store('cfg',cfg);reset();tools(toolsView);say('Party created');
+  list.push({name,state,aliases:[],gstin,billwise:'Yes'});cfg.parties=partyText(list);store('cfg',cfg);park();reset();tools(toolsView);say('Party created');
 });
 $('additem').onclick=()=>run(async()=>{
   const name=field($('iname').value),unit=field($('iunit').value)||'Nos',gst=field($('igst').value);
   if(!name||exists(parseItems(cfg.items),name))throw new Error('Enter a new item name');
   await createMaster(`<STOCKITEM NAME="${esc(name)}" ACTION="Create">${tag('NAME',name)}${tag('BASEUNITS',unit)}</STOCKITEM>`);
-  cfg.items+=(cfg.items?'\n':'')+[name,unit,gst,'',''].join(' | ');store('cfg',cfg);reset();tools(toolsView);say('Item created. Set its GST details in Tally.');
+  cfg.items+=(cfg.items?'\n':'')+[name,unit,gst,'',''].join(' | ');store('cfg',cfg);park();reset();tools(toolsView);say('Item created. Set its GST details in Tally.');
 });
 async function query(type,fetch,extra='',from='',to='',formula=''){
   const dv=(n,v)=>v?`<${n} TYPE="Date">${v}</${n}>`:'';
@@ -434,7 +434,7 @@ $('jsave').onclick=()=>{
   if(busy)return;const dr=field($('jdr').value),cr=field($('jcr').value),amt=r2(num($('jamt').value));
   if(!cfg.company||!dr||!cr||dr===cr||!(amt>0&&isFinite(amt))||!validDate($('jdate').value))return say('Enter company, two different ledgers, a valid date and amount');
   const d={type:$('jtype').value,dr,cr,date:$('jdate').value,ref:'',mode:'',narration:$('jnote').value.trim()};
-  dbPut(jid,'pending',{company:cfg.company,d,c:{party:{name:dr},items:[],taxes:{},subtotal:amt,total:amt}});const isNew=!jid;history_();say('Voucher saved. Post it from this list.');
+  dbPut(jid,'pending',{company:cfg.company,d,c:{party:{name:dr},items:[],taxes:{},subtotal:amt,total:amt}});const isNew=!jid;clearAcc('jv');history_();say('Voucher saved. Post it from this list.');
   if(isNew)vNext(d.type,`💾 Voucher save ho gaya, History se post karein: ₹${amt.toFixed(2)}`);
 };
 let photoType='Purchase';
@@ -899,7 +899,7 @@ const back41=window.goBack;window.goBack=()=>{if(step===3&&$('picker').hidden&&$
 
 const home=document.createElement('div');$('s1').prepend(home);
 function billAgain(r,withItems){
-  reset();choose(r.d.type);
+  park();reset();S.type=r.d.type;choose(r.d.type);
   const i=parseParties(cfg.parties).findIndex(p=>p.name===r.c.party.name);
   if(i<0)return say('Party not found in Tally: '+r.c.party.name);
   $('party').value=String(i);$('party').dispatchEvent(new Event('change'));$('fparty').value=r.c.party.name;
@@ -1242,7 +1242,7 @@ sheet.classList.add('ts');
 const vsheets={};
 function makeSheet(secId,typeId,dateId){
   const sec=$(secId),box=el('div','ts'),bar=el('div','tbar'),title=el('span'),comp=el('b'),top=el('div','ttop'),dbox=el('div','tdate'),dshow=el('div'),dlabel=$(dateId).closest('label'),type=$(typeId),typeLabel=type.closest('label');
-  bar.append(title,comp,button('✕',()=>reset()));type.className='ttag';relabel(dlabel,'');dlabel.hidden=true;dbox.append(dshow,dlabel);top.append(type,dbox);
+  bar.append(title,comp,button('✕',()=>{clearAcc(secId);park();reset()}));type.className='ttag';relabel(dlabel,'');dlabel.hidden=true;dbox.append(dshow,dlabel);top.append(type,dbox);
   typeLabel.remove();sec.querySelector('h2').remove();box.append(bar,top);sec.prepend(box);sec.classList.add('tact');
   const date=()=>{
     const [y,m,d]=$(dateId).value.split('-').map(Number),t=new Date(y,m-1,d);
@@ -1336,11 +1336,11 @@ function openVoucher(t,keyboard){
   $('picker').hidden=true;$('lview').hidden=true;$('iview').hidden=true;document.querySelector('#mform')?.setAttribute('hidden','');drawer(false);document.activeElement?.blur?.();
   let first;
   if(TYPES.includes(t)){
-    if(step===5)reset();if(S.type!==t)transcript='';choose(t);list();first=$('fparty');
+    if(step===5)reset();choose(t);list();first=$('fparty');
   }else if(t==='Receipt'||t==='Payment'){
-    if($('money').hidden)money();$('mtype').value=t;$('mtype').dispatchEvent(new Event('change'));first=$('fmparty');
+    openAcc(t);first=$('fmparty');
   }else{
-    if($('jv').hidden)journal();$('jtype').value=t;$('jtype').dispatchEvent(new Event('change'));first=$('jdr');
+    openAcc(t);first=$('jdr');
   }
   if(keyboard)setTimeout(()=>go(first),30);
 }
@@ -1564,8 +1564,10 @@ const qs=el('style');document.head.append(qs);
 const qWords={one:1,won:1,ek:1,two:2,to:2,too:2,do:2,three:3,teen:3,four:4,for:4,char:4,chaar:4,five:5,paanch:5,panch:5,six:6,chhe:6,seven:7,saat:7,eight:8,aath:8,nine:9,nau:9,ten:10,das:10,
   eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20};
 function qNumber(text){
-  const t=text.toLowerCase().replace(/[.#]/g,' ').trim().replace(/^(number|no|num|nambar)\s+/,'').trim();
-  return /^\d{1,2}$/.test(t)?Number(t):qWords[t]||0;
+  const hi={'एक':1,'वन':1,'दो':2,'टू':2,'तीन':3,'थ्री':3,tin:3,'चार':4,'फोर':4,'पांच':5,'पाँच':5,'फाइव':5,'छह':6,'छः':6,'सिक्स':6,chhah:6,'सात':7,'आठ':8,'नौ':9,'दस':10};
+  const t=text.toLowerCase().replace(/[.,#!?]/g,' ').replace(/[०-९]/g,d=>'०१२३४५६७८९'.indexOf(d)).replace(/(\d)(st|nd|rd|th|no)\b/g,'$1').split(/\s+/)
+    .filter(w=>w&&!/^(number|num|no|nambar|नंबर|wala|waala|vala|wali|wale|वाला|वाली|वाले)$/.test(w)).join(' ');
+  return /^\d{1,2}$/.test(t)?Number(t):qWords[t]||hi[t]||0;
 }
 const qNames=k=>(k==='party'?parseParties(cfg.parties):parseItems(cfg.items)).map(x=>x.name);
 const EXP=[[/^(bhada|bhara|freight|cartage|transport)/i,/freight|cartage|bhada|transport/i],[/^(mazdoori|mazduri|labou?r|palledari)/i,/mazdoo?ri|labou?r|palledari/i],[/^(packing)/i,/packing/i]];
@@ -1910,6 +1912,14 @@ function mNames(step,sel){
   if(step==='exp'&&sel)return [...sel.options].filter(o=>o.value).map(o=>o.text);
   return [];
 }
+// "4", "4 no", "number four", "चार वाला": the line of an open list
+function listNo(alts,max){
+  const hi={'एक':1,'वन':1,'दो':2,'टू':2,'तीन':3,'थ्री':3,tin:3,'चार':4,'फोर':4,'पांच':5,'पाँच':5,'फाइव':5,'छह':6,'छः':6,'सिक्स':6,chhah:6,'सात':7,'आठ':8,'नौ':9,'दस':10};
+  const skip=/^(number|num|no|nambar|नंबर|wala|waala|vala|wali|wale|वाला|वाली|वाले|item|आइटम|ka|का|uthao|उठाओ|add|karo|करो|lo|le)$/;
+  const nums=alts.map(a=>{const t=a.toLowerCase().replace(/[.,#!?]/g,' ').replace(/[०-९]/g,d=>'०१२३४५६७८९'.indexOf(d)).replace(/(\d)(st|nd|rd|th|no)\b/g,'$1').split(/\s+/).filter(w=>w&&!skip.test(w)).join(' ');
+    return {digit:/^\d{1,2}$/.test(t),n:/^\d{1,2}$/.test(t)?Number(t):hi[t]||qNumber(t)}}).filter(x=>x.n>=1&&x.n<=max);
+  return (nums.find(x=>x.digit)||nums[0])?.n||0;
+}
 function mPick(alts,step,names){
   const a=alts.map(x=>x.trim().replace(/[.!?]$/,'')).filter(Boolean);
   if(!a.length)return '';
@@ -2023,6 +2033,10 @@ function mKeep(k,on){
   function heard(text,alts){
     const all=alts?.length?alts:[text];
     if(mDone(all))return finish();
+    if(G.step==='item'&&sugg.isConnected){
+      const l=[...sugg.querySelectorAll('button')],n=listNo(all,l.length);
+      if(n){l[n-1].click();return check()}
+    }
     const cmd=mCmd(all);
     if(cmd==='del'){
       for(let k=S.items.length-1;k>=0;k--)if(S.items[k].item!==''){S.items.splice(k,1);list();return go_('item')}
@@ -2044,7 +2058,13 @@ function mKeep(k,on){
     }
     if(s==='item'){
       const x=target(),list=sugg.isConnected?[...sugg.querySelectorAll('button')]:[],n=qNumber(t),k=parseItems(cfg.items).findIndex(i=>norm(i.name)===norm(t));
-      if(n&&n<=list.length)list[n-1].click();else if(k>=0)G.row.pick(k);else{x.value=t;x.oninput()}
+      if(n&&n<=list.length)list[n-1].click();else if(k>=0)G.row.pick(k);else{
+        const old=x.value;x.value=t;x.oninput();
+        const found=[...sugg.querySelectorAll('button')],words=norm(t)&&t.toLowerCase().split(/\s+/);
+        // only one item and every spoken word is in it: take it
+        if(found.length===1&&t.length>2&&words&&words.every(w=>found[0].textContent.toLowerCase().includes(w)))found[0].click();
+        else if(!found.length&&list.length){x.value=old;x.oninput()} // wrong hearing keeps the old list
+      }
       document.activeElement?.blur?.();check();
       if(G?.step==='item')retry(sugg.isConnected&&sugg.children.length?'List se number boliye, ya poora naam.':'Item nahi mila: "'+t+'". Dobara boliye.');
       return;
@@ -2095,15 +2115,21 @@ function mKeep(k,on){
     if(e.target.closest('.gparty')){armed=false;return end('')}
     const x=e.target.closest('input,select,textarea');
     if(x&&isField(x)){window.vTap={x,at:Date.now()};if(G)detour(x);return}
-    if(G&&!e.target.closest('.sg,#explist,#vmic,#vdone')&&!drops().some(d=>d?.contains(e.target))&&e.target.closest('input,select,textarea,button'))end('');
   },true);
-  document.addEventListener('input',e=>{if(e.isTrusted&&G?.det?.x===e.target)G.det.typed=true},true);
+  document.addEventListener('input',e=>{if(e.isTrusted&&G?.det?.x===e.target){G.det.typed=true;G.det.at=Date.now()}},true);
+  // other buttons (row icons, add, delete) only hold the mic; finishing buttons close it. A scroll is not a click.
+  document.addEventListener('click',e=>{
+    const b=e.target.closest?.('button');
+    if(!G||!e.isTrusted||!b||b.matches('.gparty')||b.closest('.sg,#explist,#vmic,#vdone')||drops().some(d=>d?.contains(b)))return;
+    if(b.closest('.billpics')||/post|save|print|clear|cancel|new|सेव|पोस्ट/i.test(b.id+' '+b.textContent)||!b.closest('#s3,#money,#jv'))return end('');
+    detour(b);
+  },true);
   const isField=x=>!!x.closest?.('#s3,#money,#jv')&&!x.readOnly&&!['checkbox','radio','file','button','submit'].includes(x.type);
   const drops=()=>['fparty','fmparty'].map(i=>$(i).closest('label')?.nextElementSibling);
   const isFilled=x=>x._voice?!!x._voice.value:x.dataset.f==='name'?parseItems(cfg.items).some(i=>i.name===x.value):x.value.trim()!=='';
   function detour(x){
     const own=G.det?G.det.own&&G.det.x===x:x===target();
-    halt();G.det={x,own,before:x.value,gone:0};badge.hidden=true;say_('');
+    halt();G.det={x,own,before:x.value,gone:0,at:Date.now()};badge.hidden=true;say_('');
     for(const y of document.querySelectorAll(':is(#s3,#money,#jv) .gnow'))y.classList.remove('gnow');
   }
   // back to where the mic was; if that very field has just been filled, move on from it
@@ -2120,7 +2146,11 @@ function mKeep(k,on){
   window.vHeard=x=>{if(G?.det?.x===x&&isFilled(x))back()};
   function watch(){
     const d=G.det,a=document.activeElement;
-    if(a===d.x){d.gone=0;if(!d.typed&&d.x.value!==d.before&&isFilled(d.x))back();return}
+    if(a===d.x){
+      d.gone=0;if(!d.typed&&d.x.value!==d.before&&isFilled(d.x))return back();
+      // keyboard closed but the cursor stayed: return after a pause
+      const idle=Date.now()-d.at;if(d.typed?idle>4000&&isFilled(d.x):idle>10000){a.blur();back()}
+      return}
     if(++d.gone>1)back(); // the field was left (two ticks, so that a tap on its list is finished)
   }
   document.addEventListener('visibilitychange',()=>{if(!G)return;if(document.hidden)halt();else if(!G.paused){misses=0;listen(600)}});
@@ -2129,7 +2159,9 @@ function mKeep(k,on){
     const s=screen(),now=s?s.id+document.body.dataset.type:'';
     document.body.classList.toggle('vnomic',!!s);
     if(now!==at){at=now;armed=false;end('')}
-    if(!s||!$('modal').hidden)return end('');
+    if(!s)return end('');
+    if(!$('modal').hidden){if(G){halt();G.hold=true}else armed=false;return}
+    if(G?.hold){G.hold=false;if(!G.det)return go_(G.step)}
     if(G){if(G.det)return watch();check();return place()}
     if(armed&&selected()){
       armed=false;window.qMicStop?.();document.activeElement?.blur?.();G={};
@@ -4961,7 +4993,7 @@ const keep=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}cat
 const doc=kind=>{
   const key='doc_'+kind,p=sel(parseParties(cfg.parties).map(x=>[x.name,x.name])),it=sel(items()),q=input('Qty','number'),r=input('Rate','number'),lines=[],now=el('p'),old=el('div');
   const text=d=>`${cfg.company}\n${kind} ${d.date.split('-').reverse().join('-')}\n${d.party}\n`+d.lines.map(l=>`${l.name}: ${l.qty} x ${l.rate}`).join('\n')+`\nTotal (GST alag): ₹${d.lines.reduce((s,l)=>s+l.qty*l.rate,0).toFixed(2)}`;
-  const bill=d=>{box.hidden=true;reset();choose('Sales');const st=parseItems(cfg.items),i=parseParties(cfg.parties).findIndex(x=>x.name===d.party);$('party').value=i<0?'':String(i);
+  const bill=d=>{box.hidden=true;park();reset();S.type='Sales';choose('Sales');const st=parseItems(cfg.items),i=parseParties(cfg.parties).findIndex(x=>x.name===d.party);$('party').value=i<0?'':String(i);
     S.items=d.lines.map(l=>{const k=st.findIndex(x=>x.name===l.name);return{heard:l.name,item:k<0?'':String(k),qty:l.qty,rate:l.rate,gst:st[k]?.gst??''}});list()};
   const list=()=>{old.innerHTML='';for(const d of load(key,[])){const c=el('div');c.className='card';c.append(el('p','',text(d)),btn('WhatsApp',()=>waSend(d.party,text(d))),btn('Sale bill banayein',()=>bill(d)),btn('Delete',()=>{keep(key,load(key,[]).filter(x=>x.id!==d.id));list()}));old.append(c)}};
   show(kind,p,it,q,r,btn('Item jodein',()=>{if(!(+q.value>0&&+r.value>0))return;lines.push({name:it.value,qty:+q.value,rate:+r.value});q.value=r.value='';now.textContent=lines.map(l=>`${l.name}: ${l.qty} x ${l.rate}`).join('\n')}),now,
@@ -5007,14 +5039,14 @@ for(const t of ['Pending bills se receipt aur due date reminder','Batch/expiry a
 
   const done=el('div');done.id='vdone';done.hidden=true;let timer=0;
   window.vNext=(type,msg,bill)=>{
-    reset();
+    park();reset();
     if(type==='Contra'||type==='Journal'){journal();$('jtype').value=type;$('jtype').dispatchEvent(new Event('change'))}
     else if(isMoney(type)){money();$('mtype').value=type;$('mtype').dispatchEvent(new Event('change'))}
     else{choose(type);list()}
     const screen=screenNow();if(!screen)return;
     done.replaceChildren(el('div','',msg));done.hidden=false;
     if(bill){const b=el('button','','🖨 Pichhla bill dekhein / Print');b.type='button';
-      b.onclick=()=>{if(busy)return;window.qMicStop?.();done.hidden=true;reset();Object.assign(S,{type:bill.d.type,view:bill,number:bill.no,vchid:bill.vchid,dbid:bill.dbid});show(5);$('final').innerHTML=invoice(bill.c,bill.d,bill.no);$('renum').hidden=!!bill.no||!bill.vchid;translate()};
+      b.onclick=()=>{if(busy)return;window.qMicStop?.();done.hidden=true;park();reset();Object.assign(S,{type:bill.d.type,view:bill,number:bill.no,vchid:bill.vchid,dbid:bill.dbid});show(5);$('final').innerHTML=invoice(bill.c,bill.d,bill.no);$('renum').hidden=!!bill.no||!bill.vchid;translate()};
       done.append(b)}
     const x=el('button','sec','✕');x.type='button';x.onclick=()=>done.hidden=true;done.append(x);
     if(screen.id==='s3')$('tsheet').querySelector('.tbar').after(done);else screen.prepend(done);
@@ -5022,3 +5054,62 @@ for(const t of ['Pending bills se receipt aur due date reminder','Batch/expiry a
     setTimeout(()=>{if(screenNow()!==screen||busy)return;window.qMicStop?.();$({s3:'fparty',money:'fmparty',jv:'jdr'}[screen.id]).nextElementSibling?.click()},600);
   };
 }
+
+// v143: every voucher type keeps its own unsaved entry, so one voucher never shows up inside another
+const parked={},accParked={},draftKey=t=>cfg.company+'|'+t;
+const BILL_BOXES=['date','vno','ref','refDate','freight','fgst','qty','rate','gst','disc','pstate'];
+const ACC_BOXES={money:['mtype',['mparty','mmode','mdate','mamt','mref','mnote'],['mparty','mamt','mref','mnote']],jv:['jtype',['jdr','jcr','jdate','jamt','jnote'],['jdr','jcr','jamt','jnote']]};
+const partyOf=id=>parseParties(cfg.parties)[num($(id).value)]?.name||'';
+const setPartyByName=(id,name)=>{const i=parseParties(cfg.parties).findIndex(p=>p.name===name);$(id).value=i<0?'':String(i)};
+function park(){
+  if(!S.type||step===5)return; // step 5 is a bill that is already posted
+  const filled=S.dbid||transcript||$('party').value||$('vno').value||$('ref').value||
+    S.items.some(i=>i.item!==''||i.heard||String(i.qty??'')!=='')||(S.exp||[]).some(e=>e.ledger||String(e.amount??''));
+  if(!filled)return;
+  const stock=parseItems(cfg.items); // keep names, not list positions: Tally sync can reorder the lists
+  (parked[draftKey(S.type)]||=[]).push({S:{...S,items:S.items.map(i=>({...i,name:stock[num(i.item)]?.name}))},
+    party:partyOf('party'),transcript,boxes:BILL_BOXES.map(id=>$(id).value)});
+}
+function unpark(type){
+  const list=parked[draftKey(type)]||[];let p;
+  while((p=list.pop())){ // skip an edited bill that has meanwhile been posted or deleted
+    if(!p.S.dbid||rows().some(r=>String(r.id)===String(p.S.dbid)&&['pending','unknown'].includes(r.status)))break;
+  }
+  if(!p)return;
+  const stock=parseItems(cfg.items);S=p.S;
+  S.items=S.items.map(({name,...i})=>{if(!name)return i;const k=stock.findIndex(s=>s.name===name);return{...i,item:k<0?'':String(k),heard:k<0?name:i.heard}});
+  transcript=p.transcript;BILL_BOXES.forEach((id,n)=>$(id).value=p.boxes[n]);
+  setPartyByName('party',p.party);$('fparty').value=p.party;
+}
+const sharedChoose=choose;
+choose=type=>{
+  if(S.type!==type){
+    if(S.type){park();S=fresh();transcript='';BILL_BOXES.forEach(id=>$(id).value='');$('date').value=today();$('party').value=$('fparty').value=''}
+    unpark(type);
+  }
+  sharedChoose(type);
+};
+
+// Receipt, Payment, Contra and Journal
+function parkAcc(sec){
+  const [type,ids,content]=ACC_BOXES[sec];
+  if((sec==='jv'?jid:mid)||!content.some(id=>$(id).value))return; // nothing typed, or editing a saved voucher
+  accParked[draftKey($(type).value)]={party:partyOf('mparty'),values:ids.map(id=>$(id).value)};
+}
+function unparkAcc(sec,t){
+  const [,ids]=ACC_BOXES[sec],p=accParked[draftKey(t)];if(!p)return;
+  delete accParked[draftKey(t)];
+  ids.forEach((id,n)=>$(id).value=p.values[n]);
+  if(sec==='money'){setPartyByName('mparty',p.party);$('fmparty').value=p.party}
+}
+function clearAcc(sec){for(const id of ACC_BOXES[sec][2])$(id).value='';if(sec==='money')$('fmparty').value=''}
+const sharedMoney=money,sharedJournal=journal;
+money=r=>{if(busy)return;parkAcc('money');sharedMoney(r);$('fmparty').value=''};
+journal=r=>{if(busy)return;parkAcc('jv');sharedJournal(r)};
+function openAcc(t){
+  const sec=t==='Contra'||t==='Journal'?'jv':'money',type=$(ACC_BOXES[sec][0]);
+  if(!$(sec).hidden&&type.value===t)return;
+  (sec==='jv'?journal:money)();type.value=t;unparkAcc(sec,t);type.dispatchEvent(new Event('change'));
+}
+$('navmoney').onclick=()=>openAcc('Receipt');
+$('navjv').onclick=()=>openAcc('Contra');
