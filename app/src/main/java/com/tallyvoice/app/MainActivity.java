@@ -2,8 +2,11 @@ package com.tallyvoice.app;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.webkit.*;
 import org.json.JSONObject;
 import java.io.*;
@@ -69,6 +72,64 @@ public class MainActivity extends Activity {
         } finally {
             doc.close();
         }
+    }
+
+    // Speech recognition inside the app: no separate Google popup
+    private SpeechRecognizer ear;
+    private Runnable earWaiting;
+
+    private void stopEar() {
+        if (ear == null) return;
+        ear.cancel();
+        ear.destroy();
+        ear = null;
+    }
+
+    private void startEar(final String lang, final int id) {
+        stopEar();
+        earWaiting = null;
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { js("onMicError(" + id + ",-1)"); return; }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            earWaiting = () -> startEar(lang, id);
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 7);
+            return;
+        }
+        ear = SpeechRecognizer.createSpeechRecognizer(this);
+        ear.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle p) { js("onMicReady(" + id + ")"); }
+            @Override public void onResults(Bundle results) {
+                ArrayList<String> r = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                String text = r == null || r.isEmpty() ? "" : r.get(0);
+                js("onMicResult(" + id + "," + JSONObject.quote(text) + ")");
+            }
+            @Override public void onError(int error) { js("onMicError(" + id + "," + error + ")"); }
+            @Override public void onBeginningOfSpeech() { }
+            @Override public void onRmsChanged(float db) { }
+            @Override public void onBufferReceived(byte[] buffer) { }
+            @Override public void onEndOfSpeech() { }
+            @Override public void onPartialResults(Bundle partial) { }
+            @Override public void onEvent(int type, Bundle params) { }
+        });
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+        i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+        ear.startListening(i);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        if (request != 7 || earWaiting == null) return;
+        Runnable next = earWaiting;
+        earWaiting = null;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) next.run();
+        else js("onMicDenied()");
+    }
+
+    @Override
+    protected void onStop() {
+        stopEar();
+        super.onStop();
     }
 
     class Bridge {
@@ -192,14 +253,13 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void listen(String lang) {
-            runOnUiThread(() -> {
-                Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
-                try { startActivityForResult(i, 1); }
-                catch (Exception e) { js("onSpeechError()"); }
-            });
+        public void listen(final String lang, final int id) {
+            runOnUiThread(() -> startEar(lang, id));
+        }
+
+        @JavascriptInterface
+        public void stopListening() {
+            runOnUiThread(() -> { earWaiting = null; stopEar(); });
         }
 
         @JavascriptInterface
@@ -301,9 +361,5 @@ public class MainActivity extends Activity {
         }
         if (request == 5 && result == RESULT_OK && data != null) sendPhoto(data.getData());
         if (request == 6 && result == RESULT_OK) sendPhoto(android.net.Uri.fromFile(new File(getCacheDir(), "camera.jpg")));
-        if (request == 1 && result == RESULT_OK && data != null) {
-            ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-            if (r != null && !r.isEmpty()) js("onSpeech(" + JSONObject.quote(r.get(0)) + ")");
-        }
     }
 }

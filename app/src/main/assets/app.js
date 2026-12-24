@@ -1,4 +1,6 @@
 const $=id=>document.getElementById(id);
+// one mic drawing for the whole app: red normally, green while it is listening (--mc)
+const MIC_ART='<rect x="8.5" y="2" width="7" height="13" rx="3.5" style="fill:var(--mc,#e53935)"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8.5 22h7" fill="none" style="stroke:var(--mc,#e53935)" stroke-width="2" stroke-linecap="round"/>';
 const FIELDS=[['address','Company address',''],['gstin','Company GSTIN',''],['gstReg','GST registration name in Tally (e.g. Uttar Pradesh Registration)',''],['tally','Tally URL','http://192.168.1.10:9000'],['company','Company name (exact)',''],['state','Company state','Uttar Pradesh'],
 ['gemini','Gemini API key (or use Ollama below)',''],['model','Gemini model','gemini-3.5-flash-lite'],['ollama','Ollama URL (if no key)','http://192.168.1.10:11434'],['omodel','Ollama model','qwen2.5:7b'],
 ['lang','Voice language','hi-IN'],['parties','Parties: Name | State | alias | GSTIN',''],['items','Stock: Name | Unit | GST% | alias | HSN',''],
@@ -102,18 +104,19 @@ async function send(){
 async function understand(img){
   img=typeof img==='string'?img:'';
   if(img&&!cfg.gemini.trim())return say('Bill photo needs a Gemini API key in Settings');
-  const text=img?'Purchase bill photo':$('cmd').value.trim();if(!text)return say('Speak or type a command first');
+  const text=img?photoType+' photo':$('cmd').value.trim();if(!text)return say('Speak or type a command first');
   $('go').disabled=true;say('Understanding...');
   const prompt=`Convert this Hindi/Hinglish accounting command to JSON only. Today is ${today()}.
 {"voucher_type":"Sales|Purchase|Debit Note|Credit Note|Receipt|Payment|Contra|Journal|Unclear","party_name":"","amount":null,"mode":"Cash|Bank","debit_ledger":"","credit_ledger":"","date":"YYYY-MM-DD","ref_number":"","ref_date":"","items":[{"name":"","qty":null,"rate":null,"gst_percent":null}]}
 becho=Sales, kharido=Purchase, customer return=Credit Note, supplier ko wapas=Debit Note, paisa mila=Receipt, paisa diya=Payment. Never guess: not spoken means null or "". rate is per unit. Names in Roman letters.
-${img?'Read the attached supplier bill. voucher_type is Purchase, party_name is the supplier, ref_number is the bill number, rate is per unit without GST.':'Command: '+text}`;
+${img?`Read the attached bill, receipt or voucher. voucher_type is ${photoType}. party_name is the other party (supplier or customer), not our company "${cfg.company}". ref_number is its bill or reference number, amount is the total, rate is per unit without GST.`:'Command: '+text}`;
   try{
     const g=cfg.gemini.trim();
     const res=g?await http(`https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:generateContent`,{'Content-Type':'application/json','x-goog-api-key':g},JSON.stringify({contents:[{parts:img?[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:img}}]:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json'}}))
       :await http(cfg.ollama.replace(/\/$/,'')+'/api/generate',{'Content-Type':'application/json'},JSON.stringify({model:cfg.omodel,prompt,stream:false,format:'json'}));
     if(res.status!==200)throw new Error('AI error '+res.status+': '+res.text.slice(0,200));
     const o=JSON.parse(res.text),p=JSON.parse(g?o.candidates[0].content.parts[0].text:o.response);
+    if(img)p.voucher_type=photoType;
     if(p.voucher_type==='Contra'||p.voucher_type==='Journal'){
       journal();$('jtype').value=p.voucher_type;$('jdr').value=p.debit_ledger||'';$('jcr').value=p.credit_ledger||'';$('jamt').value=p.amount??'';$('jdate').value=p.date||today();$('jnote').value=text;
       say('Check both ledger names and the amount before saving');$('go').disabled=false;return;
@@ -331,11 +334,24 @@ window.onScan=c=>{
   $('item').value=String(i);$('item').onchange();say('');
 };
 $('item').addEventListener('change',()=>{const m=parseItems(cfg.items)[num($('item').value)];if(code&&m){cfg.barcodes={...cfg.barcodes,[code]:m.name};code='';store('cfg',cfg);say('Barcode linked')}});
-function tools(){
-  if(busy)return;say('');['set','hist','steps','money','jv'].forEach(i=>$(i).hidden=true);for(let i=1;i<=5;i++)$('s'+i).hidden=true;$('tools').hidden=false;tab('navhome');
-  opts($('rparty'),parseParties(cfg.parties));$('rout').innerHTML='';
+// make = id of a "create" button: show only that card. Without it: show only Reports.
+const fyStart=d=>(Number(d.slice(5,7))<4?d.slice(0,4)-1:Number(d.slice(0,4)))+'-04-01';
+// The report period as [from, to] in YYYYMMDD. An empty box means today / start of that financial year.
+function period(){
+  const to=$('rto').value||today(),from=$('rfrom').value||fyStart(to);
+  if(!validDate(from)||!validDate(to))throw new Error('Date is invalid. Type it as DD-MM-YYYY');
+  if(from>to)throw new Error('From date is after To date');
+  return[from,to].map(d=>d.replace(/-/g,''));
 }
-$('navtools').onclick=tools;
+let toolsView; // 'all' = every create form, a button id = that form, empty = Reports
+function tools(make){
+  if(busy)return;toolsView=make;const card=make&&make!=='all'&&$(make).closest('.card');[...$('tools').children].forEach((c,i)=>c.hidden=make==='all'?i===0:card?c!==card:i>0);say('');['set','hist','steps','money','jv'].forEach(i=>$(i).hidden=true);for(let i=1;i<=5;i++)$('s'+i).hidden=true;$('tools').hidden=false;tab('navhome');
+  opts($('rparty'),parseParties(cfg.parties));$('rout').innerHTML='';
+  if(!make){if(!$('rto').value)$('rto').value=today();if(!$('rfrom').value)$('rfrom').value=fyStart($('rto').value)}
+}
+$('navtools').onclick=()=>tools();
+$('navcreate').onclick=()=>tools('all');
+document.querySelectorAll('[data-make]').forEach(b=>b.onclick=()=>{drawer(false);if(busy)return;tools(b.dataset.make)});
 async function createMaster(xml){
   const r=await http(cfg.tally,{'Content-Type':'text/xml; charset=utf-8'},`<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>All Masters</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(cfg.company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE>${xml}</TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`);
   if(tallyStatus(r.status,r.text,r.sent)!=='SUCCESS')throw new Error('Not created in Tally. '+r.text.slice(0,300));
@@ -346,13 +362,13 @@ $('addparty').onclick=()=>run(async()=>{
   const name=field($('pname').value),group=$('pgroup').value,state=field($('pst').value)||cfg.state,gstin=field($('pgst').value).toUpperCase(),list=parseParties(cfg.parties);
   if(!name||exists(list,name))throw new Error('Enter a new party name');
   await createMaster(`<LEDGER NAME="${esc(name)}" ACTION="Create">${tag('NAME',name)}${tag('PARENT',group)}${tag('ISBILLWISEON','Yes')}${tag('COUNTRYNAME','India')}${tag('LEDSTATENAME',state)}${gstin?tag('PARTYGSTIN',gstin):''}</LEDGER>`);
-  list.push({name,state,aliases:[],gstin,billwise:'Yes'});cfg.parties=partyText(list);store('cfg',cfg);reset();tools();say('Party created');
+  list.push({name,state,aliases:[],gstin,billwise:'Yes'});cfg.parties=partyText(list);store('cfg',cfg);reset();tools(toolsView);say('Party created');
 });
 $('additem').onclick=()=>run(async()=>{
   const name=field($('iname').value),unit=field($('iunit').value)||'Nos',gst=field($('igst').value);
   if(!name||exists(parseItems(cfg.items),name))throw new Error('Enter a new item name');
   await createMaster(`<STOCKITEM NAME="${esc(name)}" ACTION="Create">${tag('NAME',name)}${tag('BASEUNITS',unit)}</STOCKITEM>`);
-  cfg.items+=(cfg.items?'\n':'')+[name,unit,gst,'',''].join(' | ');store('cfg',cfg);reset();tools();say('Item created. Set its GST details in Tally.');
+  cfg.items+=(cfg.items?'\n':'')+[name,unit,gst,'',''].join(' | ');store('cfg',cfg);reset();tools(toolsView);say('Item created. Set its GST details in Tally.');
 });
 async function query(type,fetch,extra='',from='',to='',formula=''){
   const dv=(n,v)=>v?`<${n} TYPE="Date">${v}</${n}>`:'';
@@ -364,31 +380,30 @@ async function query(type,fetch,extra='',from='',to='',formula=''){
 }
 const table=rs=>{say('');$('rout').innerHTML=rs.length?'<table style="width:100%">'+rs.map(r=>'<tr>'+r.map(x=>`<td>${esc(x)}</td>`).join('')+'</tr>').join('')+'</table>':'<p>No data found.</p>'};
 const drcr=v=>{const n=parseFloat(v);return n?Math.abs(n).toFixed(2)+(n<0?' Dr':' Cr'):''};
-const ymdNow=()=>today().replace(/-/g,'');
 $('rdue').onclick=()=>run(async()=>{
-  const out=[];
-  for(const g of ['Sundry Debtors','Sundry Creditors'])for(const e of await query('Ledger','NAME,CLOSINGBALANCE',`<CHILDOF>${g}</CHILDOF><BELONGSTO>Yes</BELONGSTO>`)){const b=drcr(val(e,'CLOSINGBALANCE'));if(b)out.push([e.getAttribute('NAME'),b])}
+  const out=[],[from,to]=period();
+  for(const g of ['Sundry Debtors','Sundry Creditors'])for(const e of await query('Ledger','NAME,CLOSINGBALANCE',`<CHILDOF>${g}</CHILDOF><BELONGSTO>Yes</BELONGSTO>`,from,to)){const b=drcr(val(e,'CLOSINGBALANCE'));if(b)out.push([e.getAttribute('NAME'),b])}
   table(out);
   for(const [name,bal] of out.filter(x=>x[1].endsWith(' Dr'))){
     const b=document.createElement('button');b.className='sec';b.textContent='Send reminder: '+name;
     b.onclick=()=>Android.shareText(`Dear ${name}, an amount of Rs. ${bal.replace(' Dr','')} is outstanding. Kindly arrange payment. - ${cfg.company}`);$('rout').append(b);
   }
 });
-$('rstock').onclick=()=>run(async()=>table((await query('StockItem','NAME,CLOSINGBALANCE')).filter(e=>e.getAttribute('NAME')).map(e=>[e.getAttribute('NAME'),val(e,'CLOSINGBALANCE')||'0'])));
-const vouchers=async(from,formula='')=>(await query('Voucher','DATE,VOUCHERTYPENAME,VOUCHERNUMBER,AMOUNT,ISCANCELLED','',from,ymdNow(),formula)).filter(e=>val(e,'ISCANCELLED')!=='Yes');
+$('rstock').onclick=()=>run(async()=>table((await query('StockItem','NAME,CLOSINGBALANCE','',...period())).filter(e=>e.getAttribute('NAME')).map(e=>[e.getAttribute('NAME'),val(e,'CLOSINGBALANCE')||'0'])));
+const inPeriod=(e,from,to)=>val(e,'DATE')>=from&&val(e,'DATE')<=to;
+const vouchers=async(from,to,formula='')=>(await query('Voucher','DATE,VOUCHERTYPENAME,VOUCHERNUMBER,AMOUNT,ISCANCELLED','',from,to,formula)).filter(e=>val(e,'ISCANCELLED')!=='Yes'&&inPeriod(e,from,to));
 $('rtoday').onclick=()=>run(async()=>{
-  const sum={};for(const e of await vouchers(ymdNow()))if(val(e,'DATE')===ymdNow()){const t=val(e,'VOUCHERTYPENAME');sum[t]=(sum[t]||0)+Math.abs(parseFloat(val(e,'AMOUNT'))||0)}
+  const sum={};for(const e of await vouchers(...period())){const t=val(e,'VOUCHERTYPENAME');sum[t]=(sum[t]||0)+Math.abs(parseFloat(val(e,'AMOUNT'))||0)}
   table(Object.entries(sum).map(([k,v])=>[k,'₹'+v.toFixed(2)]));
 });
 $('rledger').onclick=()=>run(async()=>{
   const p=parseParties(cfg.parties)[num($('rparty').value)];if(!p||p.name.includes('"'))throw new Error('Select a party');
-  const n=new Date(),fy=(n.getMonth()<3?n.getFullYear()-1:n.getFullYear())+'0401';
-  table((await vouchers(fy,`$PartyLedgerName = "${p.name}"`)).map(e=>[val(e,'DATE').replace(/(\d{4})(\d\d)(\d\d)/,'$3-$2-$1'),val(e,'VOUCHERTYPENAME')+' '+val(e,'VOUCHERNUMBER'),drcr(val(e,'AMOUNT'))]));
+  table((await vouchers(...period(),`$PartyLedgerName = "${p.name}"`)).map(e=>[val(e,'DATE').replace(/(\d{4})(\d\d)(\d\d)/,'$3-$2-$1'),val(e,'VOUCHERTYPENAME')+' '+val(e,'VOUCHERNUMBER'),drcr(val(e,'AMOUNT'))]));
 });
 
 async function statement(report){
-  const n=new Date(),fy=(n.getMonth()<3?n.getFullYear()-1:n.getFullYear())+'0401';
-  const r=await http(cfg.tally,{'Content-Type':'text/xml; charset=utf-8'},`<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>${report}</REPORTNAME><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>${esc(cfg.company)}</SVCURRENTCOMPANY><SVFROMDATE TYPE="Date">${fy}</SVFROMDATE><SVTODATE TYPE="Date">${ymdNow()}</SVTODATE></STATICVARIABLES></REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>`);
+  const [from,to]=period();
+  const r=await http(cfg.tally,{'Content-Type':'text/xml; charset=utf-8'},`<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>${report}</REPORTNAME><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>${esc(cfg.company)}</SVCURRENTCOMPANY><SVFROMDATE TYPE="Date">${from}</SVFROMDATE><SVTODATE TYPE="Date">${to}</SVTODATE></STATICVARIABLES></REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>`);
   if(r.status!==200)throw new Error('Could not connect to Tally');
   const rs=[];
   for(const e of new DOMParser().parseFromString(clean(r.text),'text/xml').getElementsByTagName('*')){
@@ -424,7 +439,7 @@ $('jsave').onclick=()=>{
   const d={type:$('jtype').value,dr,cr,date:$('jdate').value,ref:'',mode:'',narration:$('jnote').value.trim()};
   dbPut(jid,'pending',{company:cfg.company,d,c:{party:{name:dr},items:[],taxes:{},subtotal:amt,total:amt}});history_();say('Voucher saved. Post it from this list.');
 };
-$('photo').onclick=()=>Android.pickPhoto();
+let photoType='Purchase';
 window.onPhoto=b=>b?understand(b):say('Could not read the photo');
 $('companies').onclick=()=>run(async()=>{
   cfg.tally=$('s_tally').value.trim();
@@ -453,12 +468,31 @@ async function cancelRow(r){
   busy=false;
 }
 $('rday').onclick=()=>run(async()=>{
-  if($('rdate').value&&!validDate($('rdate').value))throw new Error('Date is invalid. Type it as DD-MM-YYYY');
-  const day=($('rdate').value||today()).replace(/-/g,'');
-  const list=await query('Voucher','DATE,VOUCHERTYPENAME,VOUCHERNUMBER,PARTYLEDGERNAME,AMOUNT,ISCANCELLED','',day,day);
-  table(list.filter(e=>val(e,'DATE')===day&&val(e,'ISCANCELLED')!=='Yes').map(e=>[val(e,'VOUCHERTYPENAME')+' '+val(e,'VOUCHERNUMBER'),val(e,'PARTYLEDGERNAME'),drcr(val(e,'AMOUNT'))]));
+  const [from,to]=period();
+  const list=await query('Voucher','DATE,VOUCHERTYPENAME,VOUCHERNUMBER,PARTYLEDGERNAME,AMOUNT,ISCANCELLED','',from,to);
+  table(list.filter(e=>inPeriod(e,from,to)&&val(e,'ISCANCELLED')!=='Yes').sort((x,y)=>val(x,'DATE').localeCompare(val(y,'DATE'))).map(e=>[val(e,'DATE').replace(/(\d{4})(\d\d)(\d\d)/,'$3-$2-$1'),val(e,'VOUCHERTYPENAME')+' '+val(e,'VOUCHERNUMBER'),val(e,'PARTYLEDGERNAME'),drcr(val(e,'AMOUNT'))]));
 });
-$('rgst').onclick=()=>run(async()=>table((await query('Ledger','NAME,CLOSINGBALANCE','<CHILDOF>Duties &amp; Taxes</CHILDOF><BELONGSTO>Yes</BELONGSTO>')).map(e=>[e.getAttribute('NAME'),drcr(val(e,'CLOSINGBALANCE'))||'0.00'])));
+// Bank accounts: balances for the period, then every entry that touched one of them.
+$('rbank').onclick=()=>run(async()=>{
+  const [from,to]=period(),banks=[];
+  for(const g of ['Bank Accounts','Bank OD A/c'])for(const e of await query('Ledger','NAME,OPENINGBALANCE,CLOSINGBALANCE',`<CHILDOF>${g}</CHILDOF><BELONGSTO>Yes</BELONGSTO>`,from,to))banks.push([e.getAttribute('NAME'),drcr(val(e,'OPENINGBALANCE'))||'0.00',drcr(val(e,'CLOSINGBALANCE'))||'0.00']);
+  if(!banks.length)return table([]);
+  const names=new Set(banks.map(b=>b[0])),entries=[];
+  for(const v of await query('Voucher','DATE,VOUCHERTYPENAME,VOUCHERNUMBER,ISCANCELLED,ALLLEDGERENTRIES.LIST','',from,to)){
+    // read only the entry's own tags: bank allocations inside it repeat DATE and AMOUNT
+    const own=(e,t)=>[...e.children].find(c=>c.tagName===t)?.textContent.trim()||'',day=own(v,'DATE');
+    if(day<from||day>to||own(v,'ISCANCELLED')==='Yes')continue;
+    let lines=v.getElementsByTagName('ALLLEDGERENTRIES.LIST');if(!lines.length)lines=v.getElementsByTagName('LEDGERENTRIES.LIST');
+    for(const l of lines){const name=own(l,'LEDGERNAME'),n=parseFloat(own(l,'AMOUNT'));
+      if(names.has(name)&&n)entries.push([day,own(v,'VOUCHERTYPENAME')+' '+own(v,'VOUCHERNUMBER'),name,(n<0?'In ':'Out ')+Math.abs(n).toFixed(2)])}
+  }
+  entries.sort((x,y)=>x[0].localeCompare(y[0])).forEach(r=>r[0]=r[0].replace(/(\d{4})(\d\d)(\d\d)/,'$3-$2-$1'));
+  table([['Bank','Opening','Closing'],...banks]);
+  const t=document.createElement('table');t.style.cssText='width:100%;margin-top:12px';
+  for(const r of entries.length?[['Date','Voucher','Bank','Amount'],...entries]:[['No bank entries in these dates.']]){const tr=t.insertRow();for(const x of r)tr.insertCell().textContent=x}
+  $('rout').append(t);
+});
+$('rgst').onclick=()=>run(async()=>table((await query('Ledger','NAME,CLOSINGBALANCE','<CHILDOF>Duties &amp; Taxes</CHILDOF><BELONGSTO>Yes</BELONGSTO>',...period())).map(e=>[e.getAttribute('NAME'),drcr(val(e,'CLOSINGBALANCE'))||'0.00'])));
 $('freight').oninput=$('fgst').oninput=()=>list();
 
 const LEDGER_KEYS={sales:'Sales Accounts',purchase:'Purchase Accounts',salesRet:'Sales Accounts',purRet:'Purchase Accounts',cash:'Cash-in-Hand',bank:'Bank Accounts',
@@ -622,11 +656,11 @@ function nameSearch(q,opts){
 for(const [boxId,selId] of [['fparty','party'],['fmparty','mparty'],['fitem','item']]){
   const box=$(boxId),sel=$(selId),label=sel.closest('label'),drop=document.createElement('div');
   const text=()=>sel.value?sel.options[sel.selectedIndex].text:'';
-  sel.style.display='none';sel.before(box);label.after(drop);box.placeholder=selId==='item'?'Item name or code':'Party name or code';box.autocomplete='off';
+  sel.style.display='none';box._voice=sel;sel.before(box);label.after(drop);box.placeholder=selId==='item'?'Item name or code':'Party name or code';box.autocomplete='off';
   const draw=q=>{
     drop.innerHTML='';
-    for(const o of wordSearch(q,[...sel.options].filter(o=>o.value)).slice(0,30)){
-      const b=document.createElement('button');b.type='button';b.className='sec';b.textContent=withCode(o.text);b.style.cssText='display:block;width:100%;text-align:left';
+    for(const [at,o] of wordSearch(q,[...sel.options].filter(o=>o.value)).slice(0,30).entries()){
+      const b=document.createElement('button');b.type='button';b.className='sec';b.textContent=(at+1)+'.  '+withCode(o.text);b.style.cssText='display:block;width:100%;text-align:left';
       b.onclick=()=>{sel.value=o.value;box.value=o.text;drop.innerHTML='';sel.dispatchEvent(new Event('change'))};drop.append(b);
     }
   };
@@ -638,7 +672,8 @@ for(const [boxId,selId] of [['fparty','party'],['fmparty','mparty'],['fitem','it
   const otherFill=fill;
   fill=(el,said)=>{
     if(el!==sel)return otherFill(el,said);
-    const opts=[...sel.options].filter(o=>o.value),found=wordSearch(said,opts),exact=opts.find(o=>norm(o.text)===norm(said)),hit=exact||(found.length===1?found[0]:null);
+    const opts=[...sel.options].filter(o=>o.value),found=wordSearch(said,opts),exact=opts.find(o=>norm(o.text)===norm(said)),hit=exact||(selId==='item'?found.length===1&&found[0]:opts.find(o=>codeOf(o.text)&&codeOf(o.text)===said.replace(/[\s-]/g,'').toUpperCase()));
+    const n=qNumber(said);if(n&&n<=drop.children.length){say('');return drop.children[n-1].click()}
     if(hit){sel.value=hit.value;box.value=hit.text;drop.innerHTML='';say('');sel.dispatchEvent(new Event('change'))}
     else{box.focus();box.value=said.trim();draw(box.value)}
   };
@@ -670,7 +705,7 @@ function spokenAnyDate(said){
 // a wrong date is kept as typed there, so the existing date checks reject it.
 for(const el of [...document.querySelectorAll('input[type=date]')]){
   const box=document.createElement('input'),show=v=>validDate(v)?v.split('-').reverse().join('-'):v;
-  el.type='text';el.style.display='none';el.after(box);
+  el.type='text';el.style.display='none';box._voice=el;el.after(box);
   box.inputMode='numeric';box.placeholder='DD-MM-YYYY';box.autocomplete='off';box.maxLength=10;
   let last=el.value;box.value=show(last);
   box.oninput=()=>{
@@ -990,7 +1025,7 @@ function addRow(it={item:''}){
     sugg.innerHTML='';item.parentNode.after(sugg);row.style.position='relative';sugg.className='sg';
     sugg.style.top=(item.parentNode.offsetTop+item.offsetTop+item.offsetHeight)+'px';sugg.style.width=item.offsetWidth+'px';
     const opts=stock.map((s,i)=>({text:s.name,value:i}));
-    for(const o of wordSearch(item.value,opts).slice(0,50)){const b=button(withCode(o.text),()=>choosePick(o.value),'sec');b.type='button';b.onpointerdown=e=>e.preventDefault();sugg.append(b)}
+    for(const [n,o] of wordSearch(item.value,opts).slice(0,50).entries()){const b=button((n+1)+'.  '+withCode(o.text),()=>choosePick(o.value),'sec');b.type='button';b.onpointerdown=e=>e.preventDefault();sugg.append(b)}
   };
   item.oninput=()=>{it.item='';delete it.heard;draw()};
   item.onfocus=draw;item.onblur=()=>setTimeout(()=>{if(document.activeElement!==item&&sugg.previousSibling===item.parentNode)sugg.remove()},200);
@@ -1145,7 +1180,7 @@ const expTop=el('div'),expLow=el('div'),expAdd=button('+ Exp on bill',()=>{(S.ex
 expAdd.type='button';taxes.before(expTop);const roundLine=el('div');roundLine.id='roundline';roundLine.style.cssText='display:flex;justify-content:space-between;padding:2px 4px';taxes.after(expLow,roundLine,expAdd);
 function drawExp(){
   expTop.innerHTML=expLow.innerHTML='';
-  const names=(cfg.ledgers||[]).map(l=>l[0]);if(cfg.freightLedger&&!names.includes(cfg.freightLedger))names.unshift(cfg.freightLedger);
+  const names=expNames();
   for(const e of S.exp||[]){
     const row=el('div');row.className='exprow';row.e=e;row.style.cssText='display:flex;gap:4px;align-items:center;padding:3px 4px;border-bottom:1px solid #ccc';
     const led=el('select'),amt=el('input'),mode=el('button','',e.withGst?'With GST':'Without GST'),pct=el('input'),del=el('button','','✕');
@@ -1158,7 +1193,7 @@ function drawExp(){
     led.onchange=()=>{e.ledger=led.value;showTotal();if(touched&&led.value)go(e.withGst?pct:amt)};
     mode.onclick=()=>{e.withGst=!e.withGst;drawExp()};
     del.onclick=()=>{S.exp.splice(S.exp.indexOf(e),1);drawExp()};
-    row.append(led,mode,pct,amt,del);(e.withGst?expTop:expLow).append(row);
+    row.append(led,mode,pct,amt,del);(e.withGst?expTop:expLow).append(row);expBox(led);
   }
   showTotal();
 }
@@ -1337,8 +1372,7 @@ $('mref').placeholder='optional';
 allFull();
 
 // Keyboard: Enter / → next field, Backspace previous field, function keys open any voucher
-const SHORTCUTS=[['F8','Sales','Sale'],['F9','Purchase','Purchase'],['F6','Receipt','Receipt'],['F5','Payment','Payment'],['F4','Contra','Contra'],['F7','Journal','Journal'],
-  ['Alt+F5','Debit Note','Debit Note'],['Alt+F6','Credit Note','Credit Note'],['Ctrl+F8','Sales Order','Sales Order'],['Ctrl+F9','Purchase Order','Purchase Order']];
+const SHORTCUTS=[['F8','Sales','Sale'],['F9','Purchase','Purchase'],['Alt+F5','Debit Note','Debit Note'],['Alt+F6','Credit Note','Credit Note'],['Ctrl+F8','Sales Order','Sales Order'],['Ctrl+F9','Purchase Order','Purchase Order'],['F6','Receipt','Receipt'],['F5','Payment','Payment'],['F4','Contra','Contra'],['F7','Journal','Journal']];
 const screenNow=()=>vchScreens.find(x=>!x.hidden);
 const fieldsOf=s=>[...s.querySelectorAll('input,select')].filter(x=>x.offsetParent&&!x.readOnly&&x.type!=='checkbox'&&!blankCell(x));
 function openVoucher(t,keyboard){
@@ -1426,18 +1460,19 @@ markStrip();
 // Cursor in order: items -> Exp on bill -> narration
 function goExp(){
   if(!(S.exp||[]).length){S.exp=[{ledger:'',amount:'',withGst:true,gst:''}];drawExp()}
-  go(document.querySelector('.exprow select'));
+  go(document.querySelector('.exprow .explbox'));
 }
 function nextExp(t){
-  const row=t.closest('.exprow'),e=row.e,sel=row.querySelector('select'),[pct,amt]=row.querySelectorAll('input');
+  const row=t.closest('.exprow'),e=row.e,sel=row.querySelector('.explbox'),[pct,amt]=row.querySelectorAll('input[type=number]');
+  if(t===sel)sel._take();
   if(!e.ledger&&!String(e.amount??'')){S.exp.splice(S.exp.indexOf(e),1);drawExp();return go(narrBox)}
   if(t===sel)return go(e.withGst?pct:amt);
   if(t===pct)return go(amt);
   if(!e.ledger){say('Choose the expense ledger');return go(sel)}
   const rows=[...document.querySelectorAll('.exprow')],next=rows[rows.indexOf(row)+1];
-  if(next)return go(next.querySelector('select'));
+  if(next)return go(next.querySelector('.explbox'));
   const fresh={ledger:'',amount:'',withGst:true,gst:''};S.exp.push(fresh);drawExp();
-  go([...document.querySelectorAll('.exprow')].find(r=>r.e===fresh).querySelector('select'));
+  go([...document.querySelectorAll('.exprow')].find(r=>r.e===fresh).querySelector('.explbox'));
 }
 
 // Press and hold a name to see its master details (view only)
@@ -1556,7 +1591,7 @@ light.textContent=Object.entries(TINT).map(([t,c])=>`body${t?`[data-type="${t}"]
 `body.vch,body.vch #tsheet,body.vch .ts{background:var(--tint)}body.vch .ts{--card:var(--tint)}
 body.vch #money,body.vch #jv,body.vch #money>:not(button),body.vch #jv>:not(button){background-color:var(--tint)!important}
 @media(prefers-color-scheme:light){:root:not([data-theme=dark]) body{background:var(--tint);--bg:var(--tint)}}
-.clock{font-size:11px;font-weight:600;line-height:1.3;text-align:right;white-space:nowrap}header .clock{margin-left:auto;padding-right:8px;font-size:12px}
+.clock{font-size:11px;font-weight:600;line-height:1.3;text-align:right;white-space:pre;flex:none}header .clock{margin-left:auto;padding-right:8px;font-size:12px}
 @media print{body,body.vch{background:#fff!important}}`;
 document.head.append(light);
 const clocks=[];
@@ -1565,7 +1600,7 @@ for(const bar of document.querySelectorAll('.tbar,header')){
   if(bar.tagName==='HEADER')$('title').after(c);else{const x=bar.querySelector('button');x?x.before(c):bar.append(c)}
 }
 const tick=()=>{const d=new Date(),a=d.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'}),b=d.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-  for(const c of clocks)c.textContent=a+'  |  '+b};
+  for(const c of clocks)c.textContent=a+'\n'+b};
 tick();setInterval(tick,1000);
 
 // Quick Bill: first screen, make any voucher by writing, scanning or speaking
@@ -1578,7 +1613,7 @@ qs.textContent=`#quick{position:fixed;inset:0;z-index:4;background:var(--tint);c
 #quick textarea,#quick input{margin:0 8px;width:calc(100% - 16px);background:#fff;color:#111;border:1px solid var(--pri);border-radius:10px;padding:10px}
 #quick textarea{min-height:230px;flex:none;font-size:18px}#quick p{margin:6px 10px;color:#b42318}#quick .qsug{display:flex;flex-direction:column;margin:0 8px;max-height:180px;overflow:auto;flex:none}
 #quick .qsug button{text-align:left;border-radius:0}#quick .qfmt{margin:6px 8px 0;padding:8px 10px;flex:none;background:#fff;border:1px dashed var(--pri);border-radius:10px;font-size:13px}#quick .qfmt b{color:var(--pri)}#quick .qfmt div{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-top:1px solid #eee}#quick .qfmt code{font-weight:700;text-align:right}@media print{#quick{display:none!important}}`;
-const QT=[['Sales','Sale'],['Purchase','Purchase'],['Sales Order','Sale Order'],['Purchase Order','Pur. Order'],['Credit Note','Credit Note'],['Debit Note','Debit Note'],['Receipt','Receipt'],['Payment','Payment'],['Contra','Contra'],['Journal','Journal']];
+const QT=[['Sales','Sale'],['Purchase','Purchase'],['Debit Note','Debit Note'],['Credit Note','Credit Note'],['Sales Order','Sale Order'],['Purchase Order','Pur. Order'],['Receipt','Receipt'],['Payment','Payment'],['Contra','Contra'],['Journal','Journal']];
 quick.innerHTML='<div class="qbar"><b>Quick Bill</b><span class="clock"></span><button type="button">Skip ›</button></div><div class="qrow"></div><textarea aria-label="Bill"></textarea><input placeholder="Search party or item (name or code)" aria-label="Add party or item"><div class="qsug"></div><p role="status"></p><div style="flex:1"></div><div class="qrow three"></div><div class="qrow one"></div>';
 document.head.append(qs);document.body.append(quick);
 const [qTypes,qThree,qOne]=quick.querySelectorAll('.qrow'),qText=quick.querySelector('textarea'),qItem=quick.querySelector('input'),qSug=quick.querySelector('.qsug'),qMsg=quick.querySelector('p');
@@ -1589,8 +1624,8 @@ const qLine=t=>{qText.value=(qText.value.trim()?qText.value.trim()+'\n':'')+t};
 function qPick(t){
   qType=t;quick.style.setProperty('--pri',{Sales:'#0f7b5f','Sales Order':'#0f7b5f',Purchase:'#5b3fb5','Purchase Order':'#5b3fb5','Credit Note':'#8e3b6e','Debit Note':'#9a5800',Receipt:'#0b7285',Payment:'#b0413e',Contra:'#5f6b1f',Journal:'#46505c'}[t]);quick.style.setProperty('--tint',TINT[t.replace(' Order','')]);[...qTypes.children].forEach((b,i)=>b.classList.toggle('on',QT[i][0]===t));
   qText.placeholder=isMoney(t)?'One entry per line:\nSharma Traders\n5000':'One entry per line:\nSharma Traders\nkeyboard 10 x 500\nfreight 100';
-  qSug.innerHTML=qPSug.innerHTML='';qParty.value=qItem.value='';
-  qPF.host.hidden=t==='Contra'||t==='Journal';qPF.row.style.justifyContent=qPF.host.hidden?'flex-end':'';qIF.row.style.display=isMoney(t)?'none':'';
+  qSug.innerHTML=qPSug.innerHTML='';qLast.clear();qParty.value=qItem.value='';
+  qExtraShow(t);qPF.host.hidden=t==='Contra'||t==='Journal';qPF.row.style.justifyContent=qPF.host.hidden?'flex-end':'';qIF.row.style.display=isMoney(t)?'none':'';
   
   qFormat(t);
 }
@@ -1650,15 +1685,17 @@ window.onPhoto=b=>{if(quick.hidden)return qPhoto(b);if(!b)return qMsg.textConten
 qBtn(qOne,'Clear',()=>{qText.value='';qMsg.textContent='';closePad()});
 qBtn(qOne,'Make bill',()=>qBuild(),'').classList.add('on');
 quick.querySelector('.qbar button').onclick=()=>qClose();
-function openQuick(){if(busy)return;reset();quick.hidden=false;qMsg.textContent='';qCodes();qPick(qType)}
+function openQuick(){if(busy)return;reset();qExtraReset();quick.hidden=false;qMsg.textContent='';qCodes();qPick(qType)}
 function qClose(){closePad();writing=false;quick.hidden=true;document.body.dataset.type=S.type}
 // party and item each have their own search box (name or code)
-const qParty=el('input'),qPSug=el('div');qPSug.className='qsug';
+const qParty=el('input'),qPSug=el('div');qPSug.className='qsug qpsug';
 qParty.placeholder='Party name or code';qParty.setAttribute('aria-label','Search party');qParty.style.marginBottom='0';
 qItem.before(qParty,qPSug);
 qItem.placeholder='Item name or code';qItem.setAttribute('aria-label','Add item');
 // only one party in a bill: the chosen one replaces any party line and goes on top
 function qSetParty(x){
+  if(!qGoods()){qParty.value=x.name;return}
+  if(qGoods()){qParty.value=x.name;qWriteText();return qFit()} // the typed search words never become an item line
   const parties=parseParties(cfg.parties);
   const others=qText.value.split('\n').map(l=>l.trim()).filter(l=>l&&qCode(l)?.kind!=='party'&&match(l,parties)<0);
   qText.value=[x.name,...others].join('\n');
@@ -1667,10 +1704,10 @@ for(const [box,sug,kind,pick] of [[qParty,qPSug,'party',qSetParty],[qItem,qSug,'
   const draw=()=>{
     sug.innerHTML='';
     const codes=qCodes()[kind],all=qNames(kind).map(name=>({name,code:codes[name]}));
-    for(const o of wordSearch(box.value.trim(),all.map((x,i)=>({text:x.name,value:i}))).slice(0,20)){
-      const x=all[o.value],b=qBtn(sug,withCode(x.name),()=>{pick(x);box.value='';sug.innerHTML='';box.blur()});
-      b.onpointerdown=e=>e.preventDefault();
-    }
+    const list=wordSearch(box.value.trim(),all.map((x,i)=>({text:x.name,value:i}))).slice(0,20).map(o=>all[o.value]);
+    const choose=x=>{if(box===qItem&&qGoods())return qAddItem(x.name);pick(x);if(box!==qParty)box.value='';sug.innerHTML='';qLast.delete(box);box.blur()};
+    qLast.set(box,{list,choose}); // kept so a spoken number can pick from it
+    list.forEach((x,i)=>{qBtn(sug,(i+1)+'.  '+withCode(x.name),()=>choose(x)).onpointerdown=e=>e.preventDefault()});
   };
   box.autocomplete='off';box.oninput=box.onfocus=draw;box.onblur=()=>setTimeout(()=>{sug.innerHTML=''},200);
 }
@@ -1696,15 +1733,25 @@ qGal.innerHTML=qArt('<rect x="2" y="3.5" width="20" height="17" rx="3" fill="#4f
 qCam.innerHTML=qArt('<path d="M8 4h8l1.6 3H6.4z" fill="#546e7a"/><rect x="2" y="6.5" width="20" height="14" rx="3" fill="#607d8b"/><circle cx="12" cy="13.5" r="5" fill="#fff"/><circle cx="12" cy="13.5" r="3.4" fill="#1e88e5"/><circle cx="18.5" cy="9.5" r="1.3" fill="#ffca28"/>');
 qClear.innerHTML=qArt('<circle cx="12" cy="12" r="10" fill="#e53935"/><path d="M8 8l8 8M16 8l-8 8" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>');
 qOld[1].innerHTML=qArt('<rect x="2" y="4" width="20" height="16" rx="3" fill="#fff3e0" stroke="#fb8c00" stroke-width="1.5"/><path d="M6 8v8M9 8v8M11 8v8M14 8v8M16.5 8v8M18 8v8" stroke="#263238" stroke-width="1.2"/><path d="M4 12h16" stroke="#e53935" stroke-width="1.6"/>');
-for(const b of [qPF,qIF].map(f=>f.row.querySelector('[aria-label^="Speak"]')))b.innerHTML=qArt('<rect x="8.5" y="2" width="7" height="13" rx="3.5" fill="#e53935"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8.5 22h7" fill="none" stroke="#3949ab" stroke-width="2" stroke-linecap="round"/>');
+for(const b of [qPF,qIF].map(f=>f.row.querySelector('[aria-label^="Speak"]')))b.innerHTML=qArt(MIC_ART);
 // camera, gallery and clear sit inside the bill box, top right
 const qTools=el('div');qTools.className='qtools';qTools.append(qCam,qGal,qClear);qWrap.append(qTools);
 qs.textContent+=`#quick .qtools{position:absolute;top:4px;right:12px;display:flex;gap:2px}#quick .qtools button{width:36px;height:36px;padding:0;font-size:17px;border:0;background:transparent}#quick textarea:not(:placeholder-shown){padding-right:120px}`;
 qWrap.style.cssText='display:block;position:relative;flex:none';
 const qMake=el('div');qMake.className='qmake';qOld[6].textContent='Create Invoice';qMake.append(qOld[6]);
 qOne.after(qMake);qThree.remove();qPhotos.remove();qOne.remove();
+// "2", "number two" or "do" spoken while a numbered list is shown
+const qWords={one:1,won:1,ek:1,two:2,to:2,too:2,do:2,three:3,teen:3,four:4,for:4,char:4,chaar:4,five:5,paanch:5,panch:5,six:6,chhe:6,seven:7,saat:7,eight:8,aath:8,nine:9,nau:9,ten:10,das:10,
+  eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20};
+function qNumber(text){
+  const t=text.toLowerCase().replace(/[.#]/g,' ').trim().replace(/^(number|no|num|nambar)\s+/,'').trim();
+  return /^\d{1,2}$/.test(t)?Number(t):qWords[t]||0;
+}
+const qLast=new Map();
 // words spoken or written for a box: show them there and open the matching list
 function qHeard(box,text){
+  const n=qNumber(text),last=qLast.get(box);
+  if(n&&last&&n<=last.list.length){qMsg.textContent='';return last.choose(last.list[n-1])}
   box.value=text.trim().replace(/\.$/,'');box.oninput();
   const sug=box===qParty?qPSug:qSug;
   qMsg.textContent=sug.children.length?'':'Nothing found for "'+box.value+'". Say it again or type.';
@@ -1788,19 +1835,225 @@ async function qBuild(){
   closePad();writing=false;
   const bad=qText.value.split('\n').map(x=>qCode(x.trim())).filter(Boolean).map(qProblem).find(Boolean);
   if(bad){return qMsg.textContent=bad}
+  const noQty=qGridProblem();if(noQty)return qMsg.textContent=noQty;
   const p=qParse(),t=qType,found=isMoney(t)?p.amount:p.items.length;
   if(!found||p.rest.length){ // free sentence: ask the AI
     $('cmd').value=(QT.find(x=>x[0]===t)[1])+' voucher: '+qText.value.split('\n').map(l=>{const c=qCode(l.trim());return c?c.name+' '+c.rest:l}).join(', ');
-    qClose();return understand();
+    qClose();const before=S,x=qExtra(t);await understand();
+    if(S!==before){if(x.date!==today())$('date').value=$('mdate').value=$('jdate').value=x.date;if(x.vno)$('vno').value=x.vno;if(x.exp.length){S.exp=[...(S.exp||[]),...x.exp]}list()}
+    return;
   }
+  const x=qExtra(t);
   quick.hidden=true;
-  if(t==='Contra'||t==='Journal'){journal();$('jtype').value=t;$('jamt').value=p.amount;$('jdate').value=today()}
-  else if(isMoney(t)){money();$('mtype').value=t;$('mparty').value=p.party<0?'':String(p.party);$('mamt').value=p.amount;$('mdate').value=today()}
+  if(t==='Contra'||t==='Journal'){journal();$('jtype').value=t;$('jamt').value=p.amount;$('jdate').value=x.date}
+  else if(isMoney(t)){money();$('mtype').value=t;$('mparty').value=p.party<0?'':String(p.party);$('mamt').value=p.amount;$('mdate').value=x.date}
   else{
-    reset();$('date').value=today();$('party').value=p.party<0?'':String(p.party);S.type=t;S.items=p.items;S.exp=p.exp;list();choose(t);
+    reset();$('date').value=x.date;$('vno').value=x.vno;$('party').value=p.party<0?'':String(p.party);S.type=t;S.items=p.items;S.exp=[...p.exp,...x.exp];list();choose(t);
   }
   if(p.party<0&&t!=='Contra'&&t!=='Journal')say('Choose the party');
 }
+// invoice number, date and expense boxes, styled like the party and item boxes
+qs.textContent+=`#quick .qfield>span{flex:none;padding-left:10px;font-size:12px;color:var(--pri);font-weight:700}#quick .qfield input,#quick .qfield select{height:40px}#quick .qfield select{flex:1;min-width:0;width:auto;margin:0;padding:0 6px;border:0;background:transparent}#quick .qfield input.qamt{width:96px;flex:none;text-align:right}#quick .qpair{display:flex;flex:none;margin:0 8px}#quick .qpair .qfield{flex:1;min-width:0;margin:0 0 6px}#quick .qpair .qfield+.qfield{margin-left:6px}`;
+const qBox2=(label,...parts)=>{const d=el('div'),n=el('span','',label);d.className='qfield';d.append(n,...parts);return d};
+const qNo=el('input'),qDate=el('input'),qExps=el('div'),qPair=el('div');
+qNo.placeholder='Auto';qNo.autocomplete='off';qNo.setAttribute('aria-label','Invoice number');
+qDate.type='date';qDate.setAttribute('aria-label','Date');
+const qNoBox=qBox2('Inv. No.',qNo);qPair.className='qpair';qPair.append(qNoBox,qBox2('Date',qDate));
+qParty.closest('.qfield').before(qPair);qSug.after(qExps);qExps.style.cssText='display:block;flex:none';
+function qExpRow(){
+  const led=el('select'),amt=el('input'),btn=el('button'),first=!qExps.children.length;
+  const names=expNames();
+  for(const n of ['',...names]){const o=el('option','',n||'Exp ledger');o.value=n;led.append(o)}
+  led.setAttribute('aria-label','Expense ledger');amt.className='qamt';amt.type='number';amt.step='any';amt.inputMode='decimal';amt.placeholder='Amount';amt.setAttribute('aria-label','Expense amount');
+  const row=qBox2('Exp',led,amt,btn);
+  btn.type='button';btn.textContent=first?'＋':'✕';btn.setAttribute('aria-label',first?'Add another expense':'Remove expense');
+  btn.onclick=()=>first?qExpRow():row.remove();
+  qExps.append(row);
+}
+function qExtraReset(){qNo.value='';qDate.value=today();qExps.innerHTML='';qExpRow()}
+function qExtraShow(t){qGridDraw(t);const goods=!isMoney(t);qNoBox.style.display=goods?'':'none';qExps.style.display=goods?'block':'none'}
+function qExtra(t){
+  const goods=!isMoney(t);
+  return{date:qDate.value||today(),vno:goods?qNo.value.trim():'',exp:!goods?[]:[...qExps.children].map(r=>({ledger:r.querySelector('select').value,amount:r.querySelector('input[type=number]').value,withGst:true,gst:''})).filter(e=>Number(e.amount)>0)};
+}
+{const clear=qClear.onclick;qClear.onclick=e=>{clear(e);qExtraReset()}}
+// party and item boxes side by side; their lists open below at full width
+const qNamePair=el('div');qNamePair.className='qpair';qPF.row.before(qNamePair);qNamePair.append(qPF.row,qIF.row);qNamePair.after(qPSug,qSug);
+qParty.placeholder='Party / code';qItem.placeholder='Item / code';
+
+// The bill box as a table: party on top, then Item | Qty | Rate | Amount and a total.
+// The hidden text box still holds the lines, so photo, speech, search and Create Invoice work unchanged.
+qs.textContent+=`#quick .qgrid{flex:none;margin:0 8px 6px;background:#fff;border:1px solid var(--pri);border-radius:10px;overflow:hidden}
+#quick .qgrid input{width:100%;min-width:0;margin:0;border:0;border-radius:0;background:transparent;padding:0 6px;height:34px;font-size:14px}
+#quick .qgrid .qtop{height:44px;padding-right:126px;border-bottom:1px solid var(--pri);display:flex;align-items:center}#quick .qgrid .qtop input{font-weight:700}
+#quick .qgrid .qr{display:grid;grid-template-columns:minmax(0,1fr) 52px 72px 78px;border-bottom:1px solid #e3e8ee}
+#quick .qgrid .qr>*+*{border-left:1px solid var(--pri);text-align:right}#quick .qgrid .qr b{font-size:12px;padding:5px 6px;color:var(--pri)}
+#quick .qgrid .qr span{font-size:14px;padding:7px 6px;overflow:hidden}#quick .qgrid .qhead,#quick .qgrid .qtot{border-bottom:1px solid var(--pri)}
+#quick .qgrid .qtot{border-top:1px solid var(--pri);border-bottom:0}#quick .qgrid .qtot b{font-size:14px}#quick .qgrid .qbody{max-height:240px;overflow:auto}
+#quick .qtools{top:3px;right:4px}
+#quick .qgrid .qtop{height:auto;padding:40px 0 0}#quick .qgrid .qtop input{height:38px;border-top:1px solid #e3e8ee}
+#quick .qgrid .qtop>input{flex:none;width:78px;border-left:1px solid var(--pri);font-weight:400;font-size:13px}
+#quick .qgrid .qtop>input[type=date]{width:102px;padding:0 3px}
+#quick .qgrid .qtop .qfield{flex:1;min-width:0;margin:0;border:0;border-top:1px solid #e3e8ee;border-radius:0;padding:0}
+#quick .qgrid .qtop .qfield input{border-top:0}#quick .qgrid .qtop .qfield button{width:28px;height:38px}
+#quick .qgrid{position:relative}
+#quick .qgrid .qpsug{position:absolute;left:0;right:0;top:79px;z-index:5;margin:0;border:0;max-height:220px;overflow:auto;background:#fff;box-shadow:0 8px 14px rgba(0,0,0,.14)}
+#quick .qpsug{border:0}#quick .qpsug button{border:0;outline:0;background:#fff;border-radius:0}
+#quick .qgrid .qtop input:focus,#quick .qgrid .qtop input:focus-visible{outline:0;box-shadow:none;border-color:#e3e8ee}`;
+const qGrid=el('div'),qTop=el('div'),qHead=el('div'),qBody=el('div'),qTot=el('div'),qSum=el('span'),qQtySum=el('span');
+qGrid.className='qgrid';qTop.className='qtop';qHead.className='qr qhead';qBody.className='qbody';qTot.className='qr qtot';
+qHead.append(el('b','','Item'),el('b','','Qty'),el('b','','Rate'),el('b','','Amount'));
+qTot.append(el('b','','Total (before GST)'),qQtySum,el('span'),qSum);
+qGrid.append(qTop,qHead,qBody,qTot);qText.before(qGrid);
+const qDateBox=qPair.lastChild;
+const qNative=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');
+const qGoods=()=>!isMoney(qType),qRowsNow=()=>[...qBody.children].map(r=>r.q);
+function qAmounts(){
+  let sum=0,qty=0;
+  for(const q of qRowsNow()){
+    const a=q.exp?Number(q.amt.value):Number(q.qty.value)*Number(q.rate.value);
+    if(!q.exp){q.amt.value=a>0?a.toFixed(2):'';qty+=Number(q.qty.value)||0}
+    sum+=a||0;
+  }
+  for(const i of qExps.querySelectorAll('input[type=number]'))sum+=Number(i.value)||0;
+  qQtySum.textContent=qty||'';qSum.textContent=sum?sum.toFixed(2):'';
+}
+const qExpName=n=>EXP.some(x=>x[0].test(n));
+function qWriteText(){ // table -> lines
+  const lines=qParty.value.trim()?[qParty.value.trim()]:[];
+  for(const q of qRowsNow()){
+    const n=q.name.value.trim(),a=q.amt.value.trim(),qty=q.qty.value.trim(),rate=q.rate.value.trim();
+    if(!n)continue;
+    lines.push(q.exp?n+(a?' '+a:''):n+(qty?' '+qty+(rate?' x '+rate:''):rate?' @'+rate:''));
+  }
+  qNative.set.call(qText,lines.join('\n'));
+}
+function qAddRow(d={}){
+  const row=el('div'),q={},first=!qBody.children.length;row.className='qr';row.q=q;
+  for(const [k,label] of [['name','Item'],['qty','Quantity'],['rate','Rate'],['amt','Amount']]){
+    const i=q[k]=el('input');i.value=d[k]??'';i.autocomplete='off';i.setAttribute('aria-label',label);
+    if(k!=='name')i.inputMode='decimal';
+    if(false)i.placeholder={name:'keyboard',qty:'10',rate:'500',amt:''}[k];
+    row.append(i);
+  }
+  const mode=()=>{q.exp=!q.qty.value&&!q.rate.value&&qExpName(q.name.value.trim());q.amt.readOnly=!q.exp;q.qty.disabled=q.rate.disabled=q.exp};
+  mode();
+  row.oninput=e=>{if(e&&e.target===qItem)return;for(const i of row.children)i.placeholder='';mode();qAmounts();qWriteText();if(row===qBody.lastChild&&q.name.value)qAddRow()};
+  q.name.onchange=()=>{const c=qCode(q.name.value.trim());if(c&&c.kind==='item'){q.name.value=c.name;qWriteText()}};
+  row.onkeydown=e=>{if(e.key!=='Enter')return;e.preventDefault();const all=[...qBody.querySelectorAll('input:not([disabled]):not([readonly])')];all[all.indexOf(e.target)+1]?.focus()};
+  qBody.append(row);
+}
+function qReadText(){ // lines -> table
+  const parties=parseParties(cfg.parties),stock=parseItems(cfg.items),rows=[];let party='';
+  qText.value.split('\n').map(x=>x.trim()).filter(Boolean).forEach((line,n)=>{
+    const c=qCode(line);let m;
+    if(c&&c.kind==='party'&&!party)return party=c.name;
+    if(c&&c.kind==='item'&&!qProblem(c)){const v=c.rest.match(qQty);return rows.push({name:c.name,qty:v[1],rate:v[2]||''})}
+    if(!party&&(match(line,parties)>=0||(!n&&!/\d/.test(line)&&!qExpName(line)&&match(line,stock)<0)))return party=line;
+    if(qExpName(line)&&(m=line.match(/^(\D+?)\s*(\d+(?:\.\d+)?)$/)))return rows.push({name:m[1].trim(),amt:m[2]});
+    if((m=line.match(/^(.*?\D)\s+(\d+(?:\.\d+)?)(?:\s*(?:x|×|\*|@)\s*(\d+(?:\.\d+)?))?$/i)))return rows.push({name:m[1].trim(),qty:m[2],rate:m[3]||''});
+    if((m=line.match(/^(.*?)\s+@\s*(\d+(?:\.\d+)?)$/)))return rows.push({name:m[1],rate:m[2]});
+    rows.push({name:line});
+  });
+  qParty.value=party;qBody.innerHTML='';
+  for(const d of rows)qAddRow(d);
+  do qAddRow();while(qBody.children.length<5);
+  qAmounts();
+}
+function qGridDraw(t){
+  const goods=!isMoney(t);qGrid.hidden=!goods;qText.hidden=goods;
+  // number and date sit beside the party name; money vouchers keep them in the boxes below
+  if(goods){qTop.append(qPF.row,qNo,qDate);qTop.after(qPSug)}
+  else{qNoBox.append(qNo);qDateBox.append(qDate);qNamePair.prepend(qPF.row);qNamePair.after(qPSug)}
+  qParty.placeholder='Party / code';
+  qPair.style.display=goods?'none':'';qNo.placeholder=goods?'Inv. No.':'Auto';
+  if(goods)qReadText();
+}
+function qGridProblem(){
+  if(!qGoods())return'';
+  const stock=parseItems(cfg.items);
+  const q=qRowsNow().find(q=>!q.exp&&q.name.value.trim()&&!q.qty.value.trim()&&(q.rate.value||match(q.name.value.trim(),stock)>=0));
+  return q?'Write the quantity for '+q.name.value.trim():'';
+}
+Object.defineProperty(qText,'value',{get:()=>qNative.get.call(qText),set:v=>{qNative.set.call(qText,v);if(qGoods())qReadText();else window.qMoneyRead?.()}});
+// the party name at the top is also the search box (name, code or mic)
+const qFindParty=qParty.oninput;
+qParty.oninput=()=>{qFindParty();if(qGoods())qWriteText()};
+qParty.addEventListener('focus',()=>qParty.select());
+qParty.onchange=()=>{const c=qCode(qParty.value.trim());if(c&&c.kind==='party'){qParty.value=c.name;qWriteText()}};
+qExps.addEventListener('input',qAmounts);qExps.addEventListener('click',()=>setTimeout(qAmounts));
+
+// names fit their box: smaller letters first; a very long party name gets the whole row
+function qShrink(input,min){
+  input.style.fontSize='';
+  if(!input.clientWidth)return true;
+  let size=parseFloat(getComputedStyle(input).fontSize);
+  while(input.scrollWidth>input.clientWidth&&size>min)input.style.fontSize=(size-=.5)+'px';
+  return input.scrollWidth<=input.clientWidth;
+}
+function qFit(){
+  requestAnimationFrame(()=>{
+    if(qGoods()){
+      qPF.row.style.flexBasis='';qNo.style.marginLeft='';
+      if(!qShrink(qParty,12)){qPF.row.style.flexBasis='100%';qNo.style.marginLeft='auto';qShrink(qParty,10)}
+      for(const q of qRowsNow()){
+        q.name.style.gridColumn=q.qty.style.gridColumn='';
+        if(!qShrink(q.name,11)){q.name.style.gridColumn='1 / -1';q.qty.style.gridColumn='2';qShrink(q.name,10)}
+      }
+      qPSug.style.top=qTop.offsetHeight+'px';
+    }else{qPF.row.style.flexBasis='';qShrink(qParty,11)}
+  });
+}
+qs.textContent+=`#quick .qgrid .qtop{flex-wrap:wrap}`;
+qGrid.addEventListener('input',qFit);qParty.addEventListener('input',qFit);qParty.addEventListener('focus',qFit);
+window.addEventListener('resize',qFit);
+{const read=qReadText;qReadText=()=>{read();qFit()}}
+{const draw=qGridDraw;qGridDraw=t=>{draw(t);qFit()}}
+
+// date one day up or down
+const qStep=el('div');qStep.className='qstep';
+for(const [mark,days,label] of [['▲',1,'Next day'],['▼',-1,'Previous day']]){
+  const b=el('button','',mark);b.type='button';b.setAttribute('aria-label',label);
+  b.onclick=()=>{const d=new Date((qDate.value||today())+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);qDate.value=d.toISOString().slice(0,10)};
+  qStep.append(b);
+}
+qs.textContent+=`#quick .qstep{display:flex;flex-direction:column;flex:none;width:22px}#quick .qstep button{width:22px;height:19px;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:transparent;font-size:11px;line-height:19px}
+#quick .qgrid .qstep{border-top:1px solid #e3e8ee}#quick input[type=date]::-webkit-calendar-picker-indicator{display:none}`;
+qDate.addEventListener('click',()=>{try{qDate.showPicker()}catch(e){}}); // tap on the date opens the calendar
+{const draw=qGridDraw;qGridDraw=t=>{draw(t);qDate.after(qStep)}}
+
+// item search sits in the Item column of the next empty line and moves on after each choice
+qSug.className='qsug qpsug qisug';
+qs.textContent+=`#quick .qgrid{overflow:visible}#quick .qgrid .qisug{box-shadow:0 8px 14px rgba(0,0,0,.18)}
+#quick .qgrid .qr>.qfield{margin:0;padding:0;gap:0;border:0;border-radius:0;min-width:0;background:transparent}#quick .qgrid .qr>.qfield input{height:34px;border:0;outline:0;box-shadow:none}
+#quick .qgrid .qr>.qfield button{width:26px;height:34px}`;
+qGrid.append(qSug);qItem.placeholder='Item / code';
+function qPlaceItem(){
+  for(const r of qBody.children)r.q.name.hidden=false;
+  const row=[...qBody.children].find(r=>!r.q.name.value.trim()&&!r.q.amt.value.trim())||(qAddRow(),qBody.lastChild);
+  row.q.name.hidden=true;row.prepend(qIF.row);qIF.row.style.display='';
+  return row;
+}
+function qAddItem(name){
+  const row=qIF.row.parentElement,q=row.q,exp=qExpName(name),typing=document.activeElement===qItem;
+  q.name.value=name;if(!exp)q.qty.value='1';
+  qItem.value='';qSug.innerHTML='';qLast.delete(qItem);
+  q.name.hidden=false;row.oninput();
+  const next=qPlaceItem();qBody.scrollTop=Math.max(0,next.offsetTop-qBody.offsetTop-qBody.clientHeight+next.offsetHeight);qFit();
+  if(exp){q.amt.focus()}else if(typing){qItem.focus();qSug.innerHTML=''}else qItem.blur();
+}
+{const find=qItem.oninput;
+ qItem.oninput=qItem.onfocus=()=>{
+  find();if(!qGoods())return;
+  const typed=qItem.value.trim();
+  if(typed&&!qSug.children.length)qBtn(qSug,'＋ Add "'+esc(typed)+'"',()=>qAddItem(typed)).onpointerdown=e=>e.preventDefault();
+  if(qIF.row.parentElement)qSug.style.top=(qIF.row.getBoundingClientRect().bottom-qGrid.getBoundingClientRect().top)+'px';
+ };}
+qItem.onkeydown=e=>{if(e.key!=='Enter')return;e.preventDefault();e.stopPropagation();if(qItem.value.trim())qSug.querySelector('button')?.click()};
+qBody.addEventListener('scroll',()=>{qSug.innerHTML=''});
+qBody.addEventListener('change',e=>{if(e.target!==qItem&&!qIF.row.contains(document.activeElement))setTimeout(()=>{if(!qBody.contains(document.activeElement))qPlaceItem()},250)});
+{const read=qReadText;qReadText=()=>{read();qPlaceItem()}}
+
 $('cmd').closest('.card').hidden=true;
 const qHome=button('⚡ Quick Bill (write, scan, speak)',openQuick);qHome.type='button';$('s1').prepend(qHome);
 const qBack=window.goBack;window.goBack=()=>{if(!quick.hidden&&$('mview').hidden)qClose();else qBack()};
@@ -1809,7 +2062,7 @@ if(cfg.company)openQuick();
 // The same colour picture symbols on every screen, also on buttons made later
 {
   const art=(body,size)=>`<svg data-art viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" style="vertical-align:middle;pointer-events:none;flex:none">${body}</svg>`;
-  const MIC='<rect x="8.5" y="2" width="7" height="13" rx="3.5" fill="#e53935"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8.5 22h7" fill="none" stroke="#3949ab" stroke-width="2" stroke-linecap="round"/>';
+  const MIC=MIC_ART;
   const PENCIL='<path d="M3 21l1.3-5L15 5.300l3.700 3.700L8 19.700z" fill="#ffb300"/><path d="M15 5.300l1.600-1.600a1.700 1.700 0 0 1 2.400 0l1.300 1.300a1.700 1.700 0 0 1 0 2.400L18.700 9z" fill="#ec407a"/><path d="M3 21l1.3-5L8 19.700z" fill="#ffe0b2"/><path d="M3 21l.6-2.300L5.300 20.400z" fill="#263238"/>';
   const CAMERA=qCam.querySelector('svg').innerHTML,SCAN=qOld[1].querySelector('svg').innerHTML;
   const paint=()=>{
@@ -1822,4 +2075,768 @@ if(cfg.company)openQuick();
     if(photo&&!photo.querySelector('[data-art]'))photo.innerHTML=art(CAMERA,28);
   };
   paint();new MutationObserver(paint).observe(document.body,{childList:true,subtree:true});
+}
+
+// Quick Bill: expense lines sit inside the table above Total, like items, with their own mic
+{
+  qTot.before(qExps);
+  qs.textContent+=`#quick .qgrid .qexp{display:grid;grid-template-columns:minmax(0,1fr) 52px 72px 78px;border-top:1px solid #e3e8ee}
+#quick .qgrid .qexp>div{display:flex;align-items:center;min-width:0}
+#quick .qgrid .qexp select{flex:1;min-width:0;width:auto;height:34px;margin:0;padding:0 2px;border:0;background:transparent;color:#111;font-size:14px}
+#quick .qgrid .qexp button{flex:none;width:26px;height:34px;min-height:0;margin:0;padding:0;border:0;background:transparent}
+#quick .qgrid .qexp>*+*{border-left:1px solid var(--pri)}#quick .qgrid .qexp input{text-align:right}`;
+  const otherFill=fill;
+  fill=(x,said)=>x._exp?x._exp(said):otherFill(x,said);
+  qExpRow=()=>{
+    const row=el('div'),cell=el('div'),led=el('select'),mic=el('button'),btn=el('button'),amt=el('input'),first=!qExps.children.length;
+    const names=expNames();
+    for(const n of ['',...names]){const o=el('option','',n||'Exp ledger');o.value=n;led.append(o)}
+    row.className='qexp';
+    amt.type='number';amt.step='any';amt.inputMode='decimal';amt.setAttribute('aria-label','Expense amount');
+    mic.type=btn.type='button';mic.innerHTML=qArt(MIC_ART);mic.setAttribute('aria-label','Speak expense');
+    mic.onclick=()=>{closePad();writing=false;qBox=null;micTarget=led;voice('en-IN')};
+    btn.textContent=first?'＋':'✕';btn.setAttribute('aria-label',first?'Add another expense':'Remove expense');
+    btn.onclick=()=>{if(first)qExpRow();else{row.remove();qAmounts()}};
+    cell.append(led,mic,btn);row.append(cell,el('span'),el('span'),amt); qExps.append(row); // same columns as the item lines
+    expBox(led);
+  };
+  if(!quick.hidden){qExps.innerHTML='';qExpRow()}
+}
+
+// Exp ledger: a box with "Exp ledger" as watermark, no arrow. Type or speak any part of the name and the list filters.
+var expList; // var: the first box is made before this line runs
+function expBox(sel){
+  const box=el('input');box.className='explbox';box.placeholder='Exp ledger';box.autocomplete='off';box.setAttribute('aria-label','Expense ledger');
+  box.value=sel.value;box._voice=sel;sel.style.display='none';sel.after(box);
+  if(!expList){
+    expList=el('div');expList.id='explist';document.body.append(expList);
+    const s=el('style');s.textContent=`#explist{position:fixed;z-index:25;width:max-content;min-width:220px;max-width:calc(100vw - 12px);overflow:auto;overflow-wrap:anywhere;background:#fff;border:1px solid var(--pri,#1d4e89);border-radius:8px;box-shadow:0 6px 16px #0004}
+#explist:empty{display:none}#explist button{display:block;width:100%;min-height:0;margin:0;padding:10px 12px;border:0;border-radius:0;background:#fff;color:#111;text-align:left;font-size:14px;font-weight:500}
+input.explbox{flex:1;min-width:0;width:100%}#quick .qgrid .qexp input.explbox{height:34px;margin:0;padding:0 6px;border:0;background:transparent;text-align:left;font-size:14px}
+:is(#tsheet,.ts) .exprow input.explbox{border-bottom:1px solid #ccc}@media print{#explist{display:none}}`;
+    document.head.append(s);
+  }
+  let shown=[];
+  const close=()=>{if(expList.owner===box){expList.innerHTML='';expList.owner=null}shown=[]};
+  const set=name=>{
+    if(name&&![...sel.options].some(o=>o.value===name)){const o=el('option','',name);o.value=name;sel.append(o)}
+    if(sel.value!==name){sel.value=name;sel.dispatchEvent(new Event('change'))}
+  };
+  const choose=name=>{
+    set(name);box.value=name;close();
+    const row=sel.closest('.qexp,.exprow'),n=row.querySelectorAll('input[type=number]');
+    go([...n].find(x=>x.style.visibility!=='hidden'));
+  };
+  const draw=q=>{
+    const names=expNames();
+    shown=wordSearch(q,names.map(text=>({text}))).map(o=>o.text);
+    expList.innerHTML='';expList.owner=box;expList.style.setProperty('--pri',getComputedStyle(box).getPropertyValue('--pri'));
+    shown.forEach((name,i)=>{const b=button((i+1)+'.  '+name,()=>choose(name));b.type='button';b.onpointerdown=b.onmousedown=e=>e.preventDefault();expList.append(b)});
+    place();
+  };
+  // under the box, or above it when there is more room there
+  const place=()=>{
+    if(expList.owner!==box||!box.isConnected)return;
+    const r=box.getBoundingClientRect(),h=window.visualViewport?.height||innerHeight,below=h-r.bottom-8,above=r.top-8,up=below<180&&above>below;
+    expList.style.left=r.left+'px';fitList(expList);
+    expList.style.maxHeight=Math.max(80,Math.min(240,up?above:below))+'px';
+    expList.style.top=up?'auto':r.bottom+2+'px';expList.style.bottom=up?(innerHeight-r.top+2)+'px':'auto';
+  };
+  box.onfocus=()=>{box.select();draw('')};
+  box.oninput=()=>{if(box.value!==sel.value)set('');draw(box.value)};
+  box.onblur=()=>setTimeout(()=>{if(document.activeElement!==box){close();box.value=sel.value}},200);
+  box.onkeydown=e=>{if(e.key!=='Enter'||!box.closest('.qexp'))return;e.preventDefault();e.stopPropagation();box._take()};
+  box._take=()=>{if(!sel.value&&box.value.trim()&&shown.length)choose(shown[0])};
+  box._open=()=>expList.owner===box&&!!expList.children.length;
+  window.addEventListener('scroll',place,true);
+  // spoken: "freight" opens the matching list, the full name or a list number picks it, "freight 100" fills the amount too
+  sel._exp=said=>{
+    const n=qNumber(said);
+    if(n&&box._open()&&n<=shown.length){qMsg.textContent='';return choose(shown[n-1])}
+    const m=said.trim().replace(/\.$/,'').match(/^(.*?)\s*(?:rs\.?|₹)?\s*(\d+(?:\.\d+)?)?$/i),words=m[1].trim(),amt=[...sel.closest('.qexp,.exprow').querySelectorAll('input[type=number]')].pop();
+    if(m[2]){amt.value=m[2];amt.dispatchEvent(new Event('input',{bubbles:true}))}
+    if(!words)return;
+    const names=expNames(),exact=names.find(x=>norm(x)===norm(words));
+    if(exact)return choose(exact);
+    set('');box.focus();box.value=words;
+    const kind=EXP.find(x=>x[0].test(words));
+    draw(words);
+    if(!shown.length&&kind){const alt=names.find(x=>kind[1].test(x));if(alt)draw(alt)} // bhada -> Freight
+    const msg=shown.length?'':'No ledger found for "'+words+'". Say it again or type.';
+    if(!quick.hidden)qMsg.textContent=msg;else say(msg);
+  };
+  return box;
+}
+
+// Item list works and looks like the Exp ledger list
+{
+  qs.textContent+=`#quick .qgrid .qisug,body #tsheet .sg{min-width:220px!important;max-height:240px!important;overflow:auto;background:#fff!important;border:1px solid var(--pri)!important;border-radius:8px!important;box-shadow:0 6px 16px #0004!important}
+#quick .qgrid .qisug{right:auto!important;width:220px}
+#quick .qgrid .qisug:empty,body #tsheet .sg:empty{display:none}
+#quick .qgrid .qisug button,body #tsheet .sg button{display:block;width:100%;min-height:0;margin:0;padding:10px 12px;border:0!important;border-radius:0;text-align:left;font-size:14px;font-weight:500;color:#111}
+#quick .qgrid .qisug button:not(.hl),body #tsheet .sg button:not(.hl){background:#fff}`;
+  // spoken: a part of the name opens the filtered list, the full name or a list number picks it
+  const prev=fill;
+  fill=(x,said)=>{
+    if(x.dataset?.f!=='name'||!grid.contains(x))return prev(x,said);
+    const row=x.closest('.gl').parentNode,open=sugg.isConnected&&sugg.previousSibling===x.parentNode,list=open?[...sugg.querySelectorAll('button')]:[],n=qNumber(said);
+    if(n&&n<=list.length)return list[n-1].click();
+    const words=said.trim().replace(/\.$/,''),k=parseItems(cfg.items).findIndex(s=>norm(s.name)===norm(words));
+    if(k>=0)return row.pick(k);
+    go(x);x.value=words;x.oninput();say(sugg.children.length?'':'No item found for "'+words+'". Say it again or type.');
+  };
+  const heard=qHeard;
+  qHeard=(box,text)=>{
+    heard(box,text);
+    if(box!==qItem&&box!==qParty)return;
+    const last=qLast.get(box),exact=last?.list.find(x=>norm(x.name)===norm(text.replace(/\.$/,'')));
+    if(exact)last.choose(exact);
+  };
+}
+
+// Party, item and Exp ledger lists: as wide as the longest name, never off the screen
+function fitList(list){
+  list.style.removeProperty('margin-left');
+  const over=list.getBoundingClientRect().right-(document.documentElement.clientWidth-6);
+  if(over>0)list.style.setProperty('margin-left',-Math.min(over,list.getBoundingClientRect().left-6)+'px','important');
+}
+{
+  qs.textContent+=`#quick .qgrid .qpsug,#quick .qgrid .qisug,body #tsheet .sg,:is(#tsheet,.ts) .pdrop{right:auto!important;width:max-content!important;min-width:220px!important;max-width:calc(100vw - 12px)!important}
+#quick .qgrid .qpsug{max-height:240px;overflow:auto;background:#fff;border:1px solid var(--pri);border-radius:8px;box-shadow:0 6px 16px #0004}
+#quick .qgrid .qpsug:empty{display:none}
+#quick .qgrid .qpsug button,:is(#tsheet,.ts) .pdrop button{display:block;width:100%;min-height:0;margin:0;padding:10px 12px;border:0;border-radius:0;text-align:left;font-size:14px;font-weight:500;overflow-wrap:anywhere;color:#111}`;
+  // a long chosen party name gets smaller letters so it fits its box
+  setInterval(()=>{for(const id of ['fparty','fmparty']){const x=$(id),key=x.value+'|'+x.clientWidth;if(x.clientWidth&&x.dataset.fit!==key){x.dataset.fit=key;qShrink(x,10)}}},300);
+  const watch=new MutationObserver(all=>{for(const m of all)if(m.target.children.length)fitList(m.target)});
+  for(const list of [qPSug,qSug,sugg,partyDrop,pDrop])watch.observe(list,{childList:true});
+  window.addEventListener('resize',()=>[qPSug,qSug,sugg,partyDrop,pDrop].forEach(l=>l.children.length&&fitList(l)));
+}
+
+// Connected Tally company and link status, in the empty space above the party name
+{
+  const strip=el('div'),dot=el('i','','●'),name=el('b'),state=el('small'),text=el('span');
+  strip.id='qlink';strip.setAttribute('role','status');text.append(name,state);strip.append(dot,text);quick.querySelector('.qbar .clock').before(strip);
+  const css=el('style');css.textContent=`#quick .qbar>b{flex:none}#qlink{flex:1;min-width:0;display:flex;align-items:center;gap:5px;cursor:pointer}
+#qlink i{font-style:normal;font-size:16px}#qlink span{min-width:0;display:flex;flex-direction:column;line-height:1.25}
+#quick .qbar #qlink b{font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#qlink small{font-size:11px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body[data-link=ok] .tbar b::before{content:'● ';color:#4ade80}body[data-link=off] .tbar b::before{content:'● ';color:#fca5a5}body[data-link=closed] .tbar b::before{content:'● ';color:#fbbf24}`;
+  document.head.append(css);
+  const LOOK={wait:['#cbd5e1','Checking...'],ok:['#4ade80','Connected'],off:['#fca5a5','Not connected'],closed:['#fbbf24','Not open in Tally']};
+  let link='wait',asked=0;
+  const show_=()=>{
+    const [color,label]=LOOK[link];
+    name.textContent=cfg.company||'No company chosen (see Settings)';state.textContent=label;
+    dot.style.color=color;document.body.dataset.link=link;
+  };
+  // the ping above only says Tally answers; also check that our company is the one open there
+  const check=async()=>{
+    const s=$('tstat').textContent,n=++asked;
+    if(s.includes('Checking'))return show_();
+    if(!s.endsWith(': Connected'))link='off';
+    else{
+      let found=true;
+      try{
+        const open=(await query('Company','NAME')).map(e=>e.getAttribute('NAME')||val(e,'NAME')).filter(Boolean);
+        if(open.length)found=open.includes(cfg.company);
+      }catch(e){}
+      if(n!==asked)return;
+      link=found?'ok':'closed';
+    }
+    show_();
+  };
+  new MutationObserver(check).observe($('tstat'),{childList:true});
+  new MutationObserver(()=>{if(!quick.hidden){show_();tallyState()}}).observe(quick,{attributes:true,attributeFilter:['hidden']});
+  strip.onclick=()=>{link='wait';show_();tallyState()};
+  // only the company name sits in the table's empty top space; link status stays in the top bar
+  name.id='qco';qGrid.append(name);
+  css.textContent+=`#quick #qco{position:absolute;left:10px;right:132px;top:0;height:40px;line-height:40px;font-size:15px;font-weight:700;color:var(--pri);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`;
+  show_();check();
+}
+
+// Expense ledgers come from Tally by themselves: only Expense and Income ledgers, expenses first
+function expNames(){
+  const parent=Object.fromEntries(cfg.groups||[]);
+  const kind=g=>{for(let i=0;g&&i<20;i++,g=parent[g]){if(/^(direct|indirect) expenses$|^expenses \((direct|indirect)\)$/i.test(g))return 1;if(/^(direct|indirect) incomes?$|^income \((direct|indirect)\)$/i.test(g))return 2}return 0};
+  const all=cfg.ledgers||[];
+  let list=all.map(l=>[l[0],kind(l[1])]).filter(l=>l[1]&&l[0]!==cfg.roundLedger).sort((a,b)=>a[1]-b[1]||a[0].localeCompare(b[0])).map(l=>l[0]);
+  if(!list.length)list=all.map(l=>l[0]); // groups not known: show every ledger
+  if(cfg.freightLedger&&!list.includes(cfg.freightLedger))list.unshift(cfg.freightLedger);
+  return list;
+}
+{
+  let at=0;
+  const refill=()=>{
+    const names=expNames();
+    for(const sel of document.querySelectorAll('.qexp select,.exprow select')){
+      const v=sel.value;sel.replaceChildren();
+      for(const n of ['',...new Set(v?[v,...names]:names)]){const o=el('option','',n||'Exp ledger');o.value=n;sel.append(o)}
+      sel.value=v;
+    }
+  };
+  const load=async()=>{
+    if(!cfg.company||document.hidden||Date.now()-at<30000)return;
+    at=Date.now();const company=cfg.company;
+    try{
+      const read=async t=>(await query(t,'NAME,PARENT')).filter(e=>e.getAttribute('NAME')).map(e=>[e.getAttribute('NAME'),val(e,'PARENT')]);
+      const groups=await read('Group'),ledgers=await read('Ledger');
+      if(company!==cfg.company||!ledgers.length)return;
+      Object.assign(cfg,{groups,ledgers,ledgersOf:company});store('cfg',cfg);refill();
+    }catch(e){at=0} // Tally not reachable: the last saved list stays
+  };
+  // on app start, on opening Quick Bill or a voucher, and on coming back to the app
+  const watch=new MutationObserver(load);
+  for(const x of [quick,$('s3')])watch.observe(x,{attributes:true,attributeFilter:['hidden']});
+  document.addEventListener('visibilitychange',load);
+  load();
+}
+
+// Auto mic: it listens wherever the cursor is. No popup. Red = off, green = listening.
+{
+  const css=el('style');
+  css.textContent=`.miclive{--mc:#16a34a}
+#automic{position:fixed;z-index:30;width:28px;height:28px;min-height:0;margin:0;padding:3px;border:1px solid var(--mc,#e53935);border-radius:50%;background:#fff;line-height:0;box-shadow:0 1px 4px #0004}
+@media print{#automic{display:none!important}}`;
+  document.head.append(css);
+  const badge=el('button');badge.id='automic';badge.type='button';badge.hidden=true;badge.setAttribute('aria-label','Speak');
+  badge.innerHTML=`<svg data-art viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style="pointer-events:none">${MIC_ART}</svg>`;
+  document.body.append(badge);
+
+  let field=null,button_=null,job=0,listening=false,timer=0,silent=0,blocked=false,tapped=null;
+  const note=m=>{(!quick.hidden?qMsg:$('msg')).textContent=m};
+  const usable=x=>!!x&&x.matches?.('input,textarea,select')&&!x.readOnly&&!x.disabled&&!['password','checkbox','radio','file','hidden','button','submit'].includes(x.type);
+  const isMic=b=>!!b&&(b.id==='mic'||(b.getAttribute('aria-label')||'').startsWith('Speak'));
+  const free=x=>x===qText||x===$('cmd'); // boxes that keep adding lines
+
+  // the mic drawn on or beside this field, if it has one
+  const ownMic=x=>{
+    const f=x.getBoundingClientRect();
+    return [...document.querySelectorAll('button[aria-label^="Speak"]')].find(b=>{
+      if(b===badge||!b.getClientRects().length||getComputedStyle(b).visibility==='hidden')return false;
+      const r=b.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
+      return cy>=f.top-4&&cy<=f.bottom+4&&cx>=f.left&&cx<=f.right+48;
+    })||null;
+  };
+  function place(){
+    if(badge.hidden||!field)return;
+    const r=field.getBoundingClientRect(),wide=r.width>160;
+    badge.style.left=Math.max(2,Math.min(innerWidth-30,wide?r.right-(field.tagName==='SELECT'?60:32):r.right-16))+'px';
+    badge.style.top=Math.max(2,wide?r.top+Math.max(0,(Math.min(r.height,48)-28)/2):r.top-22)+'px';
+  }
+  function paint(on){
+    listening=on;
+    document.querySelectorAll('.miclive').forEach(b=>b.classList.remove('miclive'));
+    const own=button_||(field&&ownMic(field));
+    badge.hidden=!field||!!own;
+    if(on)(own||badge).classList.add('miclive');
+    place();
+  }
+  function stop(){
+    clearTimeout(timer);job++;
+    if(listening)Android.stopListening();
+    button_=null;paint(false);
+  }
+  function start(lang){
+    clearTimeout(timer);const id=++job;
+    paint(true);note('');
+    Android.listen(lang,id);
+  }
+  const langOf=x=>free(x)||x.id==='mnote'||x.id==='jnote'||x===narrBox?cfg.lang:'en-IN';
+  // start after a short pause, so moving quickly across fields does not beep on each one
+  function follow(x){
+    stop();if(!quick.hidden&&x!==qParty&&quick.contains(x)){field=null;return paint(false)}if(x.closest('#s3,#money,#jv')&&!['fparty','fmparty','jdr'].includes(x.id)){field=null;return paint(false)}field=x;silent=0;paint(false);
+    if(blocked)return;
+    timer=setTimeout(()=>{if(document.activeElement===x&&!pad&&$('modal').hidden&&!document.hidden)start(langOf(x))},300);
+  }
+
+  function deliver(x,text){
+    if(x===qParty||x===qItem)return qHeard(x,text);
+    if(x===qText)return qLine(text);
+    if(x===$('cmd'))return x.value=text;
+    if(x._voice)return fill(x._voice,text);
+    if(x.dataset.f||x.tagName==='SELECT'||x.id==='jdr'||x.id==='jcr')return fill(x,text);
+    let v=text.trim();
+    if(x.type==='number'||x.inputMode==='decimal')v=spokenNumber(v);
+    if(!v)return note('Not matched: "'+text+'". Tap the mic and say it again.');
+    x.value=v;
+    for(const n of ['input','change'])x.dispatchEvent(new Event(n,{bubbles:true}));
+  }
+
+  window.onMicReady=id=>{if(id===job)paint(true)};
+  window.onMicResult=(id,text)=>{
+    if(id!==job)return;
+    const x=field,manual=!!button_,lang=x&&langOf(x);
+    job++;button_=null;paint(false);silent=0;
+    if(!text)return;
+    if(manual)return window.onSpeech(text);
+    if(!x)return;
+    deliver(x,text);
+    // also stay on while a numbered list is open, so "one" picks from it
+    if(field===x&&(free(x)||((x===qParty||x===qItem)&&(x===qParty?qPSug:qSug).children.length)||x._open?.()||(x.dataset.f==='name'&&sugg.isConnected&&sugg.children.length)||(x._voice&&listOf(x)?.children.length)))timer=setTimeout(()=>{if(document.activeElement===x)start(lang)},300);
+  };
+  window.onMicError=(id,code)=>{
+    if(id!==job)return;
+    const x=field,manual=!!button_;
+    // nothing heard: keep listening a few more times while the cursor stays
+    if(!manual&&x&&[6,7,8].includes(code)&&++silent<3){paint(false);timer=setTimeout(()=>{if(document.activeElement===x)start(langOf(x))},code===8?800:200);return}
+    job++;button_=null;paint(false);
+    if(code===-1){blocked=true;return note('Voice typing is not available on this phone. Install or enable the Google app.')}
+    if(code===9){blocked=true;return note('Allow the Microphone permission in phone Settings.')}
+    if(code===1||code===2)return note('Voice needs internet. Check the connection.');
+    if(manual)note('Could not hear. Tap the mic and say it again.');
+  };
+  window.onMicDenied=()=>{blocked=true;job++;button_=null;paint(false);note('Microphone permission was not given. Tap a mic to ask again.')};
+
+  // the mic buttons: tap a green one to stop, tap a red one to speak
+  voice=lang=>{
+    if(penMode)return;
+    stop();button_=tapped;tapped=null;blocked=false;silent=0;
+    start(lang);
+  };
+  const keepCursor=e=>{if(isMic(e.target.closest?.('button')))e.preventDefault()};
+  document.addEventListener('pointerdown',keepCursor,true);
+  document.addEventListener('mousedown',keepCursor,true);
+  window.addEventListener('click',e=>{
+    const b=e.target.closest?.('button');if(!isMic(b))return;
+    if(listening&&(b===button_||b===badge||(field&&b===ownMic(field)))){e.preventDefault();e.stopImmediatePropagation();return stop()}
+    if(b===badge){e.preventDefault();blocked=false;silent=0;if(field)start(langOf(field));return}
+    tapped=b;
+  },true);
+
+  document.addEventListener('focusin',e=>{
+    if(!usable(e.target))return;
+    if(e.target===field&&listening)return;
+    follow(e.target);
+  });
+  const leave=()=>setTimeout(()=>{
+    const x=document.activeElement;
+    if(field&&x!==field&&!usable(x)){field=null;stop()}
+  },150);
+  window.qMicStop=()=>{field=null;stop()};
+  document.addEventListener('focusout',leave);
+  // typing by hand wins over the mic
+  document.addEventListener('input',e=>{if(e.isTrusted&&e.target===field)stop()},true);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+  document.addEventListener('scroll',place,true);window.addEventListener('resize',place);
+  setInterval(()=>{ // the field was closed or hidden
+    if(field&&(!field.isConnected||!field.getClientRects().length)){field=null;stop()}else place();
+  },400);
+}
+
+// Quick Bill: Receipt, Payment, Contra and Journal as a row and column table, like the item table
+{
+  const box=el('div'),top=el('div'),body=el('div');
+  box.className='qgrid qmoney';top.className='qtop';box.append(top,body);box.hidden=true;qText.before(box);
+  qs.textContent+=`#quick .qmoney .qr{grid-template-columns:minmax(0,1fr) 110px}#quick .qmoney.cj .qr{grid-template-columns:minmax(0,1fr) 84px 84px}
+#quick .qmoney .qr>*{min-width:0;display:flex;align-items:center;min-height:38px}#quick .qmoney .qr>b,#quick .qmoney .qr>span{padding:6px;font-size:13px}
+#quick .qmoney .qr>*+*{justify-content:flex-end}#quick .qmoney .qr input{height:38px;text-align:inherit}
+#quick .qmoney .qr select{width:100%;margin:0;border:0;background:transparent;font-size:14px;height:38px;color:#111}
+#quick .qmoney .qlab{flex:none;padding-left:6px;font-size:12px;font-weight:700;color:var(--pri)}
+#quick .qmoney .qr button{flex:none;width:32px;height:38px;padding:0;border:0;background:transparent}
+#quick .qmoney.cj .qtop{justify-content:flex-end}#quick .qmoney .lsug{display:flex;flex-direction:column;max-height:200px;overflow:auto}
+#quick .qmoney .lsug:empty{display:none}#quick .qmoney .lsug button{text-align:left;border:0;border-bottom:1px solid #e3e8ee;border-radius:0}`;
+  const input=(label,hint,num)=>{const i=el('input');i.autocomplete='off';i.placeholder=hint||'';i.setAttribute('aria-label',label);if(num){i.inputMode='decimal';i.style.textAlign='right'}return i};
+  const amt=input('Amount','Amount',true),ref=input('Bill number','optional'),note=input('Narration'),dr=input('Debit ledger','Debit ledger'),cr=input('Credit ledger','Credit ledger');
+  const mode=el('select');for(const m of ['Cash','Bank']){const o=el('option','',m);o.value=m;mode.append(o)}mode.setAttribute('aria-label','Cash or Bank');
+  const out=[el('span'),el('span'),el('span'),el('span')]; // Dr amount copy, totals
+  const row=(cls,...cells)=>{const r=el('div');r.className='qr '+cls;for(const c of cells){const d=el(typeof c==='string'?'b':'div','',typeof c==='string'?c:'');if(typeof c!=='string')d.append(...[].concat(c));r.append(d)}return r};
+  const lab=t=>{const s=el('span','',t);s.className='qlab';return s};
+  const ledgers=()=>(cfg.ledgers||[]).map(l=>l[0]);
+  const lsug=el('div');lsug.className='lsug';
+  const pick=(x,name)=>{x.value=name;lsug.innerHTML='';sums()};
+  const draw=x=>{
+    lsug.innerHTML='';x.closest('.qr').after(lsug);
+    for(const o of wordSearch(x.value.trim(),ledgers().map(n=>({text:n}))).slice(0,20)){const b=qBtn(lsug,o.text,()=>pick(x,o.text));b.onpointerdown=e=>e.preventDefault()}
+  };
+  for(const x of [dr,cr]){x.onfocus=x.oninput=()=>{draw(x);sums()};x.onblur=()=>setTimeout(()=>{if(lsug.previousSibling===x.closest('.qr'))lsug.innerHTML=''},200)}
+  const mic=el('button');mic.type='button';mic.innerHTML=qArt(MIC_ART);mic.setAttribute('aria-label','Speak party'); // the only mic on Contra and Journal
+  mic.onclick=()=>{closePad();writing=false;micTarget=null;qBox=dr;voice('en-IN')};
+  const sums=()=>{
+    const v=Number(amt.value)>0?Number(amt.value).toFixed(2):'';
+    out[1].textContent=v;out[2].textContent=v;out[3].textContent=v;
+  };
+  amt.oninput=sums;
+  const layout=()=>{
+    const cj=qType==='Contra'||qType==='Journal';box.classList.toggle('cj',cj);body.innerHTML='';lsug.innerHTML='';
+    amt.style.textAlign='right';
+    if(cj)body.append(row('qhead','Particulars','Debit','Credit'),
+      row('',[lab('Dr'),dr,mic],amt,el('span')),row('',[lab('Cr'),cr],el('span'),out[1]),
+      row('',[lab('Note'),note],el('span'),el('span')),row('qtot','Total',out[2],out[3]));
+    else body.append(row('qhead','Particulars','Amount'),row('',mode,amt),row('',[lab('Bill no.'),ref],el('span')),
+      row('',[lab('Note'),note],el('span')),row('qtot','Total',out[1]));
+    sums();
+  };
+  {const grid_=qGridDraw;qGridDraw=t=>{
+    grid_(t);const money_=isMoney(t),cj=t==='Contra'||t==='Journal';
+    box.hidden=!money_;qText.hidden=true;qPF.row.style.display=cj?'none':''; // Contra and Journal have no party
+    if(!money_)return;
+    layout();if(!cj)top.append(qPF.row);top.append(qDate,qStep);
+    qPair.style.display='none';qParty.value='';
+  }}
+  // words read from a photo or a written line fill the party and the amount
+  window.qMoneyRead=()=>{
+    if(qGoods())return;
+    const text=qNative.get.call(qText);
+    if(!text.trim()){for(const x of [amt,ref,note,dr,cr,qParty])x.value='';mode.value='Cash';return sums()}
+    const p=qParse();
+    if(p.party>=0)qParty.value=parseParties(cfg.parties)[p.party].name;
+    if(p.amount)amt.value=p.amount;
+    sums();
+  };
+  const heard=qHeard;
+  qHeard=(x,text)=>{
+    if(x!==dr&&x!==cr)return heard(x,text);
+    const names=ledgers(),words=text.trim().replace(/\.$/,''),n=qNumber(words),open=lsug.previousSibling===x.closest('.qr')?[...lsug.children]:[];
+    if(n&&n<=open.length)return open[n-1].click();
+    const exact=names.find(l=>norm(l)===norm(words))||(!names.length&&words);
+    if(exact){pick(x,exact);if(x===dr)window.qArm?.();return}
+    x.value=words;draw(x);qMsg.textContent=lsug.children.length?'List se number boliye, ya poora naam.':'Ledger nahi mila: "'+words+'".';
+  };
+  {const build=qBuild;qBuild=async()=>{
+    if(qGoods())return build();
+    if(busy)return;
+    const t=qType,cj=t==='Contra'||t==='Journal',sum=amt.value.trim(),date=qDate.value||today();
+    const say2=m=>{qMsg.textContent=m};
+    if(!(Number(sum)>0))return say2('Amount likhiye.');
+    if(cj&&(!dr.value.trim()||!cr.value.trim()))return say2('Debit aur Credit dono ledger chuniye.');
+    const list=parseParties(cfg.parties),i=list.findIndex(x=>x.name===qParty.value.trim());
+    if(!cj&&i<0)return say2('Party chuniye.');
+    closePad();writing=false;quick.hidden=true;
+    const set=(id,v)=>{$(id).value=v;for(const n of ['input','change'])$(id).dispatchEvent(new Event(n))};
+    if(cj){journal();set('jtype',t);set('jdr',dr.value.trim());set('jcr',cr.value.trim());set('jamt',sum);set('jdate',date);set('jnote',note.value.trim())}
+    else{money();set('mtype',t);set('mmode',mode.value);set('mparty',String(i));set('mamt',sum);set('mdate',date);set('mref',ref.value.trim());set('mnote',note.value.trim())}
+  }}
+  window.qM={box,amt,ref,note,dr,cr,sums,ledgers,match:t=>qHeard(cr,t),first:()=>(qType==='Contra'||qType==='Journal'?dr:qParty).value.trim()};
+  if(!quick.hidden)qGridDraw(qType);
+}
+
+// Quick Bill: only the party mic is shown. After the party is chosen by voice, the mic moves field by field.
+{
+  const css=el('style');
+  css.textContent=`#quick button[aria-label^="Speak"]:not([aria-label="Speak party"]){display:none!important}
+body.qnomic #automic{display:none!important}
+#gmic{position:fixed;z-index:30;width:28px;height:28px;min-height:0;margin:0;padding:3px;border:1px solid var(--mc,#e53935);border-radius:50%;background:#fff;line-height:0;box-shadow:0 1px 4px #0004}
+#gmic.miclive{--mc:#16a34a}.gnow{outline:2px solid #16a34a!important;outline-offset:-2px;background:#f0fdf4!important}
+#quick>div>#qco,#quick #qco.out{position:static;margin:6px 10px 0;height:auto;line-height:1.4}`;
+  document.head.append(css);
+  const badge=el('button');badge.id='gmic';badge.type='button';badge.hidden=true;badge.setAttribute('aria-label','Pause or resume mic');
+  badge.innerHTML=qArt(MIC_ART);badge.firstChild.setAttribute('width','20');badge.firstChild.setAttribute('height','20');
+  document.body.append(badge);
+  let G=null,armed=false,job=1000000,timer=0,misses=0;
+  const DONE=/^(bas|bus|बस|khatam|khatm|खत्म|done|finish|stop|ho ?gaya|complete|no|nahi|nahin|नहीं)$/i;
+  const NEXT=/^(next|skip|ok|okay|theek|thik|ठीक|aage|आगे|same|sahi)$/i;
+  const rows=()=>[...qBody.children],filled=()=>rows().filter(r=>r.q.name.value.trim());
+  const qty=t=>spokenNumber(t)||String(qNumber(t)||'');
+  const say_=m=>{qMsg.textContent=m};
+  const target=()=>!G?null:G.step==='item'?qItem:G.step==='qty'?G.row.q.qty:G.step==='rate'?G.row.q.rate:
+    G.step==='exp'?G.exp.querySelector('.explbox'):G.step==='expamt'?G.exp.querySelector('input[type=number]'):
+    {mamt:qM.amt,ref:qM.ref,cr:qM.cr,narr:qM.note}[G.step];
+  const HINT={item:'Item boliye. Khatam karne ke liye "bas".',qty:'Quantity boliye. Wahi rakhne ke liye "next".',rate:'Rate boliye.',
+    exp:'Kharcha ledger boliye, ya "bas".',expamt:'Kharche ki amount boliye.',mamt:'Amount boliye.',ref:'Bill no. boliye, ya "next".',cr:'Credit ledger boliye.',narr:'Narration boliye, ya "bas".'};
+  function place(){
+    const t=target();badge.hidden=!t;if(!t)return;
+    for(const x of quick.querySelectorAll('.gnow'))if(x!==t)x.classList.remove('gnow');
+    t.classList.add('gnow');
+    const r=t.getBoundingClientRect(),narrow=r.width<110;
+    badge.style.left=(narrow?r.left+1:r.right-(t===qItem?62:34))+'px';
+    badge.style.top=r.top+Math.max(0,(Math.min(r.height,48)-28)/2)+'px';
+  }
+  function halt(){clearTimeout(timer);job++;if(G){Android.stopListening();badge.classList.remove('miclive')}}
+  function listen(delay=350){
+    clearTimeout(timer);const id=++job;
+    timer=setTimeout(()=>{if(!G||id!==job)return;G.paused=false;badge.classList.add('miclive');Android.listen(G.step==='narr'?cfg.lang:'en-IN',id)},delay);
+  }
+  function end(msg){
+    halt();G=null;badge.hidden=true;
+    for(const x of quick.querySelectorAll('.gnow'))x.classList.remove('gnow');
+    for(const x of quick.querySelectorAll('input'))x.removeAttribute('data-quiet');
+    qItem.removeAttribute('inputmode');
+    if(msg!==undefined)say_(msg);
+  }
+  function finish(){
+    for(const r of [...qExps.children].slice(1))if(!r.querySelector('input[type=number]').value)r.remove();
+    qSug.innerHTML='';end('Bill poora ho gaya. Check karke Create Invoice dabaiye.');
+  }
+  function go_(step){
+    halt();document.activeElement?.blur?.();misses=0;
+    for(const l of [qSug,qPSug])l.innerHTML='';
+    if(expList)expList.innerHTML='';
+    G.step=step;
+    if(step==='item'){qPlaceItem();G.had=new Set(filled());qItem.value='';qItem.inputMode='none';
+      const r=qIF.row.parentElement;qBody.scrollTop=Math.max(0,r.offsetTop-qBody.offsetTop-qBody.clientHeight+r.offsetHeight)}
+    if(step==='exp'){
+      if(!expNames().length)return finish();
+      let r=qExps.lastElementChild;
+      if(!r||r.querySelector('input[type=number]').value){qExpRow();r=qExps.lastElementChild}
+      G.exp=r;r.querySelector('.explbox').inputMode='none';
+    }
+    say_(HINT[step]);target().scrollIntoView({block:'nearest'});place();listen();
+  }
+  // moves on only when the present field is really filled (by voice or by tapping a list entry)
+  function check(){
+    if(!G)return;
+    if(G.step==='cr'&&qM.cr.value.trim()&&qM.ledgers().includes(qM.cr.value))return go_('narr');
+    if(G.step==='item'){
+      const row=filled().find(r=>!G.had.has(r));
+      if(row){G.row=row;go_(row.q.exp?'item':'qty')}
+    }else if(G.step==='exp'){
+      if(G.exp.querySelector('select').value)go_('expamt');
+    }else if(G.step==='expamt'){
+      if(Number(G.exp.querySelector('input[type=number]').value)>0)go_('exp');
+    }
+  }
+  function heard(text){
+    const t=text.trim().replace(/[.!?]$/,'');
+    if(!t)return listen();
+    const s=G.step;
+    if(DONE.test(t)){
+      if(s==='item')return go_('exp');
+      if(s==='exp'||s==='expamt')return finish();
+    }
+    if(s==='item'){qHeard(qItem,t);check();if(G&&G.step==='item'){if(qSug.children.length)qMsg.textContent='List se number boliye, ya poora naam.';listen()}return}
+    if(s==='exp'){fill(G.exp.querySelector('select'),t);document.activeElement?.blur?.();check();if(G&&G.step==='exp')listen();return}
+    const cj=qType==='Contra'||qType==='Journal';
+    if(s==='cr'){qM.match(t);check();if(G&&G.step==='cr')listen();return}
+    if(s==='narr'){if(!DONE.test(t))qM.note.value=t;return finish()}
+    if(s==='ref'){if(!NEXT.test(t)&&!DONE.test(t))qM.ref.value=t;return go_('narr')}
+    const n=qty(t),ok=Number(n)>0;
+    if(s==='qty'||s==='rate'){
+      const box=G.row.q[s];
+      if(ok){box.value=n;G.row.oninput()}
+      if(ok||(NEXT.test(t)&&box.value))return go_(s==='qty'&&!G.row.q.rate.value?'rate':'item');
+    }else if(ok&&s==='expamt'){
+      const a=G.exp.querySelector('input[type=number]');a.value=n;a.dispatchEvent(new Event('input',{bubbles:true}));qAmounts();return check();
+    }else if(ok&&s==='mamt'){qM.amt.value=n;qM.sums();return go_(cj?'cr':'ref')}
+    say_('Samajh nahi aaya: "'+t+'". Dobara boliye.');listen();
+  }
+  const ready=window.onMicReady,result=window.onMicResult,fail=window.onMicError,denied=window.onMicDenied;
+  window.onMicReady=id=>{if(id<1000000)ready(id)};
+  window.onMicResult=(id,text)=>{if(id<1000000)return result(id,text);if(G&&id===job){job++;misses=0;badge.classList.remove('miclive');heard(text)}};
+  window.onMicError=(id,code)=>{
+    if(id<1000000)return fail(id,code);
+    if(!G||id!==job)return;
+    badge.classList.remove('miclive');
+    if([5,6,7,8].includes(code)&&++misses<8)return listen(code===8?800:250);
+    G.paused=true;job++;say_('Mic ruk gaya. Dobara bolne ke liye mic dabaiye.');
+  };
+  window.onMicDenied=()=>{if(G){end('Microphone permission nahi mili.')}else denied()};
+  badge.onclick=()=>{if(!G)return;if(G.paused){misses=0;say_(HINT[G.step]);listen(0)}else{halt();G.paused=true;say_('Mic roka gaya. Chalu karne ke liye mic dabaiye.')}};
+  // start: only when the party was spoken
+  const hear=qHeard;
+  qHeard=(box,text)=>{if(box===qParty&&!G)armed=true;hear(box,text)};
+  const begin=()=>{
+    const cj=qType==='Contra'||qType==='Journal',party=qGoods()?qParty.value.trim():qM.first();
+    if(!armed||G||quick.hidden||!(cj?qM.ledgers().includes(party):qNames('party').includes(party)))return;
+    armed=false;window.qMicStop?.();
+    G={};
+    if(qGoods())go_('item');else go_('mamt');
+  };
+  window.qArm=()=>{armed=true};
+  qParty.addEventListener('input',e=>{if(e.isTrusted)armed=false});
+  // touching a field by hand, Clear, Create Invoice, another voucher type or the party mic ends the guided mic
+  quick.addEventListener('pointerdown',e=>{
+    if(!G||!e.isTrusted)return;
+    const b=e.target.closest('button');
+    if(e.target.closest('input,select,textarea')||b&&!b.closest('.qsug')&&b!==badge)end('');
+  },true);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&G)end('')});
+  const coName=$('qco');
+  setInterval(()=>{
+    document.body.classList.toggle('qnomic',!quick.hidden);
+    // company name: top of the bill table; above the text box for Receipt, Payment, Contra and Journal
+    if(coName){const home=qGoods()?qGrid:qM.box;if(coName.parentNode!==home)home.append(coName)}
+    if(G&&(quick.hidden||G.type&&G.type!==qType))return end('');
+    if(G){G.type=qType;check();place()}else begin();
+  },300);
+}
+
+// New voucher screens: only the first party / ledger mic is shown; after it is spoken the mic moves field by field.
+{
+  const FIRST=['fparty','fmparty','jdr'];
+  for(const id of FIRST)$(id).nextElementSibling?.classList.add('gparty');
+  const css=el('style');
+  css.textContent=`:is(#s3,#money,#jv) button[aria-label^="Speak"]:not(.gparty){display:none!important}
+:is(#s3,#money,#jv) button.gparty{visibility:visible!important}
+body.vnomic #automic{display:none!important}
+#vmic{position:fixed;z-index:30;width:28px;height:28px;min-height:0;margin:0;padding:3px;border:1px solid var(--mc,#e53935);border-radius:50%;background:#fff;line-height:0;box-shadow:0 1px 4px #0004}
+#vmic.miclive{--mc:#16a34a}
+#vhint{position:fixed;z-index:29;left:8px;right:8px;bottom:8px;margin:0;padding:10px 12px;border:2px solid #16a34a;border-radius:10px;background:#fff;color:#111;font-size:14px;box-shadow:0 4px 12px #0003}`;
+  document.head.append(css);
+  const badge=el('button'),hint=el('p'),base=2000000;
+  badge.id='vmic';badge.type='button';badge.hidden=true;badge.setAttribute('aria-label','Pause or resume mic');
+  badge.innerHTML=qArt(MIC_ART);badge.firstChild.setAttribute('width','20');badge.firstChild.setAttribute('height','20');
+  hint.id='vhint';hint.hidden=true;hint.setAttribute('role','status');document.body.append(badge,hint);
+  let G=null,armed=false,job=base,timer=0,misses=0,hintT=0;
+  const DONE=/^(bas|bus|बस|khatam|khatm|खत्म|done|finish|stop|ho ?gaya|complete|no|nahi|nahin|नहीं)$/i,NEXT=/^(next|skip|ok|okay|theek|thik|ठीक|aage|आगे|same|sahi)$/i;
+  const say_=(m,ms)=>{clearTimeout(hintT);hint.textContent=m;hint.hidden=!m;if(ms)hintT=setTimeout(()=>hint.hidden=true,ms)};
+  const screen=()=>quick.hidden?screenNow():null;
+  const picked=()=>S.items.filter(i=>i.item!=='').length;
+  const cell=f=>G.row.querySelector(`[data-f=${f}]`);
+  const expRow=()=>[...document.querySelectorAll('.exprow')].find(r=>r.e===G.e);
+  const selected=()=>({s3:$('party').value,money:$('mparty').value,jv:$('jdr').value.trim()})[screen()?.id];
+  // [field on screen, what to say]
+  const STEP={
+    item:[()=>G.row.querySelector('[data-f=name]'),'Item boliye. Khatam karne ke liye "bas".'],
+    qty:[()=>cell('qty'),'Quantity boliye.'],rate:[()=>cell('rate'),'Rate boliye.'],gst:[()=>cell('gst'),'GST % boliye.'],
+    exp:[()=>expRow()?.querySelector('.explbox'),'Kharcha ledger boliye, ya "bas".'],
+    expamt:[()=>expRow()?.querySelector('[aria-label=Amount]'),'Kharche ki amount boliye.'],
+    narr:[()=>narrBox,'Narration boliye, ya "bas".'],
+    mamt:[()=>$('mamt'),'Amount boliye.'],mref:[()=>$('mref'),'Bill no. boliye, ya "next".'],mnote:[()=>$('mnote'),'Narration boliye, ya "bas".'],
+    jamt:[()=>$('jamt'),'Amount boliye.'],jcr:[()=>$('jcr'),'Credit ledger boliye.'],jnote:[()=>$('jnote'),'Narration boliye, ya "bas".']
+  };
+  const target=()=>G&&STEP[G.step]?.[0]();
+  function place(){
+    const t=target();badge.hidden=!t;
+    for(const x of document.querySelectorAll(':is(#s3,#money,#jv) .gnow'))if(x!==t)x.classList.remove('gnow');
+    if(!t)return;t.classList.add('gnow');
+    const r=t.getBoundingClientRect(),narrow=r.width<110;
+    badge.style.left=Math.max(2,narrow?r.left-26:r.right-30)+'px';
+    badge.style.top=r.top+Math.max(0,(Math.min(r.height,48)-28)/2)+'px';
+  }
+  function halt(){clearTimeout(timer);job++;if(G){Android.stopListening();badge.classList.remove('miclive')}}
+  function listen(delay=350){
+    clearTimeout(timer);const id=++job;
+    timer=setTimeout(()=>{if(!G||id!==job)return;G.paused=false;badge.classList.add('miclive');Android.listen(/narr|note/.test(G.step)?cfg.lang:'en-IN',id)},delay);
+  }
+  function end(msg){
+    if(!G)return;
+    halt();G=null;badge.hidden=true;
+    for(const x of document.querySelectorAll(':is(#s3,#money,#jv) .gnow'))x.classList.remove('gnow');
+    for(const x of document.querySelectorAll('[data-nokey]')){x.removeAttribute('inputmode');if(x.dataset.nokey)x.inputMode=x.dataset.nokey;delete x.dataset.nokey}
+    say_(msg||'',6000);
+  }
+  const finish=()=>{sugg.remove();end('Bill poora ho gaya. Check karke Post ya Save dabaiye.')};
+  function go_(step){
+    halt();document.activeElement?.blur?.();misses=0;sugg.remove();if(expList)expList.innerHTML='';
+    G.step=step;
+    if(step==='item'){
+      const last=grid.lastChild;
+      if(!last||last.querySelector('[data-f=name]').value.trim())addRow();
+      G.row=grid.lastChild;G.had=picked();
+    }
+    if(step==='exp'){
+      if(!expNames().length)return go_('narr');
+      S.exp=S.exp||[];G.e=S.exp.find(e=>!e.ledger&&!String(e.amount??''));
+      if(!G.e){G.e={ledger:'',amount:'',withGst:true,gst:''};S.exp.push(G.e)}
+      drawExp();
+    }
+    const t=target();if(!t)return end('');
+    if(t.dataset.nokey===undefined){t.dataset.nokey=t.getAttribute('inputmode')||'';t.inputMode='none'} // no keyboard while speaking
+    say_(STEP[step][1]);t.scrollIntoView({block:'center'});place();listen();
+  }
+  function afterQty(){
+    if(!cell('rate').value)return go_('rate');
+    if(G.row.classList.contains('ng')&&!cell('gst').value)return go_('gst');
+    go_('item');
+  }
+  function dropEmptyExp(){S.exp=(S.exp||[]).filter(e=>e.ledger||String(e.amount??''));drawExp()}
+  // moves on only when the present field is really filled (by voice or by tapping a list entry)
+  function check(){
+    if(!G)return;
+    if(G.step==='item'&&picked()>G.had)go_('qty');
+    else if(G.step==='exp'&&G.e.ledger)go_('expamt');
+    else if(G.step==='expamt'&&Number(G.e.amount)>0)go_('exp');
+    else if(G.step==='jcr'&&$('jcr').value.trim())go_('jnote');
+  }
+  const put=(x,v)=>{x.value=v;for(const n of ['input','change'])x.dispatchEvent(new Event(n,{bubbles:true}))};
+  const retry=m=>{if(m)say_(m);listen()};
+  function heard(text){
+    const t=text.trim().replace(/[.!?]$/,''),s=G.step;
+    if(!t)return listen();
+    if(DONE.test(t)){
+      if(s==='item')return go_('exp');
+      if(s==='exp'||s==='expamt'){dropEmptyExp();return go_('narr')}
+      if(['narr','mref','mnote','jnote'].includes(s))return finish();
+    }
+    if(s==='item'){
+      const x=target(),list=sugg.isConnected?[...sugg.querySelectorAll('button')]:[],n=qNumber(t),k=parseItems(cfg.items).findIndex(i=>norm(i.name)===norm(t));
+      if(n&&n<=list.length)list[n-1].click();else if(k>=0)G.row.pick(k);else{x.value=t;x.oninput()}
+      document.activeElement?.blur?.();check();
+      if(G?.step==='item')retry(sugg.isConnected&&sugg.children.length?'List se number boliye, ya poora naam.':'Item nahi mila: "'+t+'". Dobara boliye.');
+      return;
+    }
+    if(s==='exp'){fill(expRow().querySelector('select'),t);document.activeElement?.blur?.();check();if(G?.step==='exp')retry();return}
+    if(s==='jcr'){fill($('jcr'),t);check();if(G?.step==='jcr')retry('Ledger nahi mila: "'+t+'". Dobara boliye.');return}
+    if(s==='narr'){put(narrBox,t);return finish()}
+    if(s==='mnote'||s==='jnote'){put($(s),t);return finish()}
+    if(s==='mref'){if(!NEXT.test(t))put($('mref'),t);return go_('mnote')}
+    const n=spokenNumber(t)||String(qNumber(t)||''),ok=s==='gst'?n!=='':Number(n)>0;
+    if(!ok&&!(NEXT.test(t)&&target().value))return retry('Samajh nahi aaya: "'+t+'". Number boliye.');
+    if(ok)put(target(),n);
+    if(s==='qty')afterQty();
+    else if(s==='rate'){if(G.row.classList.contains('ng')&&!cell('gst').value)go_('gst');else go_('item')}
+    else if(s==='gst')go_('item');
+    else if(s==='expamt')check();
+    else go_(s==='mamt'?'mref':'jcr');
+  }
+  const ready=window.onMicReady,result=window.onMicResult,fail=window.onMicError,denied=window.onMicDenied;
+  window.onMicReady=id=>{if(id<base)ready(id)};
+  window.onMicResult=(id,text)=>{
+    if(id>=base){if(G&&id===job){job++;misses=0;badge.classList.remove('miclive');heard(text)}return}
+    // speech typed by the auto mic into a party box picks the name itself
+    const box=document.activeElement;
+    if(!G&&screen()&&FIRST.includes(box?.id)&&text){
+      window.qMicStop?.();box.blur();armed=true;
+      return fill(box.id==='jdr'?box:$(box.id==='fparty'?'party':'mparty'),text);
+    }
+    result(id,text);
+  };
+  window.onMicError=(id,code)=>{
+    if(id<base)return fail(id,code);
+    if(!G||id!==job)return;
+    badge.classList.remove('miclive');
+    if([5,6,7,8].includes(code)&&++misses<8)return listen(code===8?800:250);
+    G.paused=true;job++;say_('Mic ruk gaya. Dobara bolne ke liye mic dabaiye.');
+  };
+  window.onMicDenied=()=>{if(G)end('Microphone permission nahi mili.');else denied()};
+  badge.onclick=()=>{if(!G)return;if(G.paused){misses=0;say_(STEP[G.step][1]);listen(0)}else{halt();G.paused=true;say_('Mic roka gaya. Chalu karne ke liye mic dabaiye.')}};
+  // start only when the first name was spoken
+  const prev=fill;
+  fill=(x,said)=>{if(!G&&screen()&&[$('party'),$('mparty'),$('jdr')].includes(x))armed=true;prev(x,said)};
+  for(const id of FIRST)$(id).addEventListener('input',e=>{if(e.isTrusted)armed=false});
+  document.addEventListener('pointerdown',e=>{
+    if(!e.isTrusted)return;
+    if(e.target.closest('.gparty')){armed=false;return end('')}
+    if(G&&!e.target.closest('.sg,#explist,#vmic')&&e.target.closest('input,select,textarea,button'))end('');
+  },true);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)end('')});
+  let at='';
+  setInterval(()=>{
+    const s=screen(),now=s?s.id+document.body.dataset.type:'';
+    document.body.classList.toggle('vnomic',!!s);
+    if(now!==at){at=now;armed=false;end('')}
+    if(!s||!$('modal').hidden)return end('');
+    if(G){check();return place()}
+    if(armed&&selected()){
+      armed=false;window.qMicStop?.();document.activeElement?.blur?.();G={};
+      go_(s.id==='s3'?'item':s.id==='money'?'mamt':'jamt');
+    }
+  },300);
+}
+
+// Camera and gallery on every voucher, right after No. (after the type name where there is no No. box).
+// The photo fills the voucher that is open: photoType tells understand() which one that is.
+{
+  const css=document.createElement('style');
+  css.textContent=`.billpics{display:flex;gap:3px;flex:none;align-items:center}
+.billpics button{width:28px;height:24px;min-height:0;margin:0;padding:0;border:1px solid var(--line);border-radius:6px;background:#fff;color:#111;line-height:0}
+.billpics svg{width:18px!important;height:18px!important}
+.ttop{gap:4px!important}.ttop .ttag{min-width:0!important;padding-left:5px!important;padding-right:5px!important}
+#tsheet .tno input{width:56px!important}#tsheet .tdate,.ts .tdate{margin-left:auto}`;
+  document.head.append(css);
+  let armed=0;
+  const add=(after,type,filled)=>{
+    const row=el('span','billpics');
+    for(const [name,icon,open] of [['Camera',qCam,()=>Android.takePhoto()],['Gallery',qGal,()=>Android.pickPhoto()]]){
+      const b=button('',()=>{
+        if(busy)return;
+        if(filled()&&Date.now()-armed>8000){armed=Date.now();return say('The photo will replace what is entered here. Tap again to continue.')}
+        armed=0;photoType=type();open();
+      });
+      b.type='button';b.innerHTML=icon.innerHTML;b.setAttribute('aria-label','Bill photo: '+name);row.append(b);
+    }
+    after.after(row);
+  };
+  add(noLabel,()=>S.type,()=>S.items.some(x=>x.item!==''));
+  add($('mtype'),()=>$('mtype').value,()=>!!$('mamt').value);
+  add($('jtype'),()=>$('jtype').value,()=>!!$('jamt').value);
 }
