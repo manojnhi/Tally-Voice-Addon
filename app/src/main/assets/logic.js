@@ -85,7 +85,8 @@ function compute(d,cfg){
 }
 const isMoney=t=>['Receipt','Payment','Contra','Journal'].includes(t);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function buildXml(d,c,cfg){
+function buildXml(d,c,cfg){const x=voucherXml(d,c,cfg);return d.uid?x.replace('<VOUCHER ',`<VOUCHER REMOTEID="${esc(d.uid)}" `):x}
+function voucherXml(d,c,cfg){
   const t=(n,v)=>`<${n}>${esc(v)}</${n}>`,yn=b=>b?'Yes':'No',amt=(debit,a)=>(debit?-a:a).toFixed(2);
   const order=d.type.endsWith('Order'),partyDebit=['Sales','Sales Order','Debit Note'].includes(d.type),ymd=s=>s.replace(/-/g,'');
   if(isMoney(d.type)){
@@ -115,8 +116,8 @@ function buildXml(d,c,cfg){
    +(cfg.gstin&&cfg.gstReg?`<GSTREGISTRATION TAXTYPE="GST" TAXREGISTRATION="${esc(cfg.gstin)}">${esc(cfg.gstReg)}</GSTREGISTRATION>`+t('CMPGSTIN',cfg.gstin)+t('CMPGSTSTATE',cfg.state):'')+t('VOUCHERTYPENAME',d.type)+t('PARTYLEDGERNAME',c.party.name)+t('PERSISTEDVIEW','Invoice Voucher View')+t('ISINVOICE','Yes')+t('NARRATION',d.narration)
    +(d.ref?t('REFERENCE',d.ref):'')+(d.refDate?t('REFERENCEDATE',ymd(d.refDate)):'')+body+'</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
 }
-function tallyStatus(status,text,sent){
+function tallyStatus(status,text,sent,again){
   if(!status)return sent?'UNKNOWN':'FAILED';
   const n=g=>Number((text.match(new RegExp(`<${g}>\\s*(\\d+)`))||[])[1]||0);
-  return status<300&&n('CREATED')===1&&!n('ERRORS')&&!n('EXCEPTIONS')&&!text.includes('<LINEERROR>')?'SUCCESS':'FAILED';
+  return status<300&&(n('CREATED')===1||!!again&&!n('CREATED')&&n('ALTERED')===1)&&!n('ERRORS')&&!n('EXCEPTIONS')&&!text.includes('<LINEERROR>')?'SUCCESS':'FAILED';
 }

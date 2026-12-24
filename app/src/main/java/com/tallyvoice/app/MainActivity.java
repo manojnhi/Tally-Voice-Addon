@@ -76,6 +76,11 @@ public class MainActivity extends Activity {
 
     // Speech recognition inside the app: no separate Google popup
     private SpeechRecognizer ear;
+    private android.speech.tts.TextToSpeech voiceOut;
+    private int wantId;
+    private String wantLang;
+    private long quietAt;
+    private ArrayList<String> earHints = new ArrayList<>();
     private Runnable earWaiting;
 
     private void stopEar() {
@@ -87,6 +92,13 @@ public class MainActivity extends Activity {
 
     private void startEar(final String lang, final int id) {
         stopEar();
+        wantId = id;
+        wantLang = lang;
+        // never listen while the app is speaking, or it would hear itself
+        if (System.currentTimeMillis() < quietAt || (voiceOut != null && voiceOut.isSpeaking())) {
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> { if (wantId == id) startEar(lang, id); }, 300);
+            return;
+        }
         earWaiting = null;
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { js("onMicError(" + id + ",-1)"); return; }
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -100,7 +112,7 @@ public class MainActivity extends Activity {
             @Override public void onResults(Bundle results) {
                 ArrayList<String> r = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 String text = r == null || r.isEmpty() ? "" : r.get(0);
-                js("onMicResult(" + id + "," + JSONObject.quote(text) + ")");
+                js("onMicResult(" + id + "," + JSONObject.quote(text) + "," + (r == null ? "[]" : new org.json.JSONArray(r).toString()) + ")");
             }
             @Override public void onError(int error) { js("onMicError(" + id + "," + error + ")"); }
             @Override public void onBeginningOfSpeech() { }
@@ -114,6 +126,9 @@ public class MainActivity extends Activity {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !earHints.isEmpty())
+            i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, earHints);
         ear.startListening(i);
     }
 
@@ -258,8 +273,49 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void keepAwake(final boolean on) {
+            runOnUiThread(() -> {
+                int flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                if (on) getWindow().addFlags(flag); else getWindow().clearFlags(flag);
+            });
+        }
+
+        @JavascriptInterface
+        public void hints(final String json) {
+            runOnUiThread(() -> {
+                ArrayList<String> list = new ArrayList<>();
+                try {
+                    org.json.JSONArray a = new org.json.JSONArray(json);
+                    for (int n = 0; n < a.length(); n++) list.add(a.getString(n));
+                } catch (Exception ignored) { }
+                earHints = list;
+            });
+        }
+
+        @JavascriptInterface
+        public void speak(final String text) {
+            runOnUiThread(() -> {
+                boolean listening = ear != null && wantId != 0;
+                quietAt = System.currentTimeMillis() + 800 + text.length() * 90L;
+                if (listening) stopEar();
+                if (voiceOut == null) {
+                    voiceOut = new android.speech.tts.TextToSpeech(getApplicationContext(), status -> {
+                        if (status == android.speech.tts.TextToSpeech.SUCCESS)
+                            voiceOut.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "line");
+                    });
+                } else voiceOut.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "line");
+                if (listening) startEar(wantLang, wantId);
+            });
+        }
+
+        @JavascriptInterface
+        public void textSize(final int percent) {
+            runOnUiThread(() -> web.getSettings().setTextZoom(percent));
+        }
+
+        @JavascriptInterface
         public void stopListening() {
-            runOnUiThread(() -> { earWaiting = null; stopEar(); });
+            runOnUiThread(() -> { wantId = 0; earWaiting = null; stopEar(); });
         }
 
         @JavascriptInterface

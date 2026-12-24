@@ -16,4 +16,8 @@ Gemini: aistudio.google.com se free key lekar Settings mein daalein (free tier d
 Ollama (offline): PC par `setx OLLAMA_HOST 0.0.0.0`, Ollama restart, port 11434 allow karein, Gemini key khali rakhein.
 
 ## Dhyan
-Pehle TEST company par chalayein. Debug APK har build par nayi key se sign hota hai: update ke liye purana app uninstall karna padega, settings dobara bharni hongi.
+Pehle TEST company par chalayein. APK project ki fixed debug.keystore se sign hota hai, isliye update purane app ke upar install ho sakta hai. Repo private rakhein.
+
+
+## Bahar se Tally (VPN)
+PC aur phone dono par Tailscale install karke ek hi account se login karein. App Settings ke Tally URL mein PC ka Tailscale IP daalein: http://IP:9000. PC aur TallyPrime chalu rehne chahiye. Port 9000 ko router se internet par kabhi forward na karein.
