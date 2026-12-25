@@ -288,9 +288,9 @@ public class MainActivity extends Activity {
                 quietAt = System.currentTimeMillis() + 600 + text.length() * 70L;
                 if (listening) stopEar();
                 final Runnable talk = () -> {
-                    voiceOut.setLanguage(new java.util.Locale("hi", "IN"));
-                    voiceOut.setPitch(1.1f);
-                    voiceOut.setSpeechRate(0.95f);
+                    voiceOut.setLanguage(localeFor(text));
+                    voiceOut.setPitch(1.2f);
+                    voiceOut.setSpeechRate(0.9f);
                     voiceOut.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "guide");
                 };
                 if (voiceOut == null) {
@@ -302,6 +302,11 @@ public class MainActivity extends Activity {
             });
         }
 
+        // Hindi voice for Hindi text, Indian English for the rest
+        private java.util.Locale localeFor(String text) {
+            return new java.util.Locale(text.matches("(?s).*[\\u0900-\\u097F].*") ? "hi" : "en", "IN");
+        }
+
         @JavascriptInterface
         public void speak(final String text) {
             runOnUiThread(() -> {
@@ -311,9 +316,9 @@ public class MainActivity extends Activity {
                 if (voiceOut == null) {
                     voiceOut = new android.speech.tts.TextToSpeech(getApplicationContext(), status -> {
                         if (status == android.speech.tts.TextToSpeech.SUCCESS)
-                            voiceOut.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "line");
+                            { voiceOut.setLanguage(localeFor(text)); voiceOut.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "line"); }
                     });
-                } else voiceOut.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "line");
+                } else { voiceOut.setLanguage(localeFor(text)); voiceOut.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "line"); }
                 if (listening) startEar(wantLang, wantId);
             });
         }
