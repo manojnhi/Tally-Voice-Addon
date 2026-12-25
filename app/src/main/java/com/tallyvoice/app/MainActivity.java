@@ -280,6 +280,28 @@ public class MainActivity extends Activity {
             });
         }
 
+        // polite Hindi guidance; the recogniser waits until this has been spoken
+        @JavascriptInterface
+        public void guide(final String text) {
+            runOnUiThread(() -> {
+                boolean listening = ear != null && wantId != 0;
+                quietAt = System.currentTimeMillis() + 600 + text.length() * 70L;
+                if (listening) stopEar();
+                final Runnable talk = () -> {
+                    voiceOut.setLanguage(new java.util.Locale("hi", "IN"));
+                    voiceOut.setPitch(1.1f);
+                    voiceOut.setSpeechRate(0.95f);
+                    voiceOut.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "guide");
+                };
+                if (voiceOut == null) {
+                    voiceOut = new android.speech.tts.TextToSpeech(getApplicationContext(), status -> {
+                        if (status == android.speech.tts.TextToSpeech.SUCCESS) talk.run();
+                    });
+                } else talk.run();
+                if (listening) startEar(wantLang, wantId);
+            });
+        }
+
         @JavascriptInterface
         public void speak(final String text) {
             runOnUiThread(() -> {
@@ -299,6 +321,21 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void textSize(final int percent) {
             runOnUiThread(() -> web.getSettings().setTextZoom(percent));
+        }
+
+        // this phone's Wi-Fi address, to look for Tally computers on the same network
+        @JavascriptInterface
+        public String lanIp() {
+            String other = "";
+            try {
+                for (java.net.NetworkInterface n : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces()))
+                    for (java.net.InetAddress x : java.util.Collections.list(n.getInetAddresses()))
+                        if (x instanceof java.net.Inet4Address && x.isSiteLocalAddress()) {
+                            if (n.getName().startsWith("wlan")) return x.getHostAddress();
+                            other = x.getHostAddress();
+                        }
+            } catch (Exception e) { }
+            return other;
         }
 
         @JavascriptInterface
