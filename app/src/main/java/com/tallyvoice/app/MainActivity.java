@@ -115,6 +115,8 @@ public class MainActivity extends Activity {
             return;
         }
         ear = SpeechRecognizer.createSpeechRecognizer(this);
+        // words heard so far, used if the final pass gives nothing
+        final String[] soFar = {""};
         ear.setRecognitionListener(new RecognitionListener() {
             @Override public void onReadyForSpeech(Bundle p) { js("onMicReady(" + id + ")"); }
             @Override public void onResults(Bundle results) {
@@ -122,12 +124,20 @@ public class MainActivity extends Activity {
                 String text = r == null || r.isEmpty() ? "" : r.get(0);
                 js("onMicResult(" + id + "," + JSONObject.quote(text) + "," + (r == null ? "[]" : new org.json.JSONArray(r).toString()) + ")");
             }
-            @Override public void onError(int error) { js("onMicError(" + id + "," + error + ")"); }
+            @Override public void onError(int error) {
+                if (error == SpeechRecognizer.ERROR_NO_MATCH && !soFar[0].isEmpty()) {
+                    String q = JSONObject.quote(soFar[0]);
+                    js("onMicResult(" + id + "," + q + ",[" + q + "])");
+                } else js("onMicError(" + id + "," + error + ")");
+            }
             @Override public void onBeginningOfSpeech() { }
             @Override public void onRmsChanged(float db) { }
             @Override public void onBufferReceived(byte[] buffer) { }
             @Override public void onEndOfSpeech() { }
-            @Override public void onPartialResults(Bundle partial) { }
+            @Override public void onPartialResults(Bundle partial) {
+                ArrayList<String> p = partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (p != null && !p.isEmpty() && !p.get(0).isEmpty()) soFar[0] = p.get(0);
+            }
             @Override public void onEvent(int type, Bundle params) { }
         });
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -135,6 +145,10 @@ public class MainActivity extends Activity {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        // allow a short pause between words before closing the sentence
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
         if (android.os.Build.VERSION.SDK_INT >= 33 && !earHints.isEmpty())
             i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, earHints);
         ear.startListening(i);

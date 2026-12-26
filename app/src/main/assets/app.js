@@ -537,11 +537,65 @@ function spokenDate(s){
   else{m=s.match(/(\d{1,2})\D+(\d{1,2})\D+(\d{4})/);if(!m)return'';[,d,mo,y]=m}
   const v=`${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;return validDate(v)?v:'';
 }
+// "do sau pachas", "dedh hazaar", "paanch point five", "rate 250 rupaye"
+const NUMW={};
+('zero shunya,one won ek,two to too do,three teen tin,four for char chaar,five paanch panch,six chhe chhah che cheh,seven saat,eight aath,nine nau,ten das dus,eleven gyarah gyaarah,twelve barah baarah,thirteen terah,fourteen chaudah,fifteen pandrah pandra,sixteen solah sola,seventeen satrah,eighteen atharah athara,nineteen unnis,twenty bees bis,'
++'ikkis,bais baees,teis,chaubis,pachis pachees pacchis,chabbis,sattais,atthais,untis,thirty tees,ikattis iktis,battis,taintis,chauntis,paintis paitis,chhattis,saintis,adtis,untalis,forty chalis chaalis,iktalis,bayalis,taintalis,chavalis,paintalis,chhiyalis,saintalis,adtalis,unchas,fifty pachas pachaas,ikyavan,bavan,tirpan,chauvan,pachpan,chappan,sattavan,atthavan,unsath,sixty saath,iksath,basath,tirsath,chaunsath,painsath,chhiyasath,sadsath,adsath,unhattar,seventy sattar,ikhattar,bahattar,tihattar,chauhattar,pachattar pichattar,chhihattar,satattar,athattar,unasi,eighty assi,ikyasi,bayasi,tirasi,chaurasi,pachasi,chhiyasi,sattasi,athasi,navasi,ninety nabbe,ikyanve,banve,tiranve,chauranve,pachanve,chhiyanve,sattanve,atthanve,ninyanve')
+  .split(',').forEach((w,n)=>w.split(' ').forEach(x=>NUMW[x]=n));
+'शून्य,एक,दो,तीन,चार,पांच,छह,सात,आठ,नौ,दस,ग्यारह,बारह,तेरह,चौदह,पंद्रह,सोलह,सत्रह,अठारह,उन्नीस,बीस,इक्कीस,बाईस,तेईस,चौबीस,पच्चीस,छब्बीस,सत्ताईस,अट्ठाईस,उनतीस,तीस,इकतीस,बत्तीस,तैंतीस,चौंतीस,पैंतीस,छत्तीस,सैंतीस,अड़तीस,उनतालीस,चालीस,इकतालीस,बयालीस,तैंतालीस,चवालीस,पैंतालीस,छियालीस,सैंतालीस,अड़तालीस,उनचास,पचास'.split(',').forEach((w,n)=>NUMW[w]=n);
+Object.assign(NUMW,{'पाँच':5,'छः':6,'साठ':60,'सत्तर':70,'पचहत्तर':75,'अस्सी':80,'नब्बे':90,twentyfive:25});
+const NUMX={hundred:100,sau:100,'सौ':100,thousand:1000,hazaar:1000,hazar:1000,'हज़ार':1000,'हजार':1000,lakh:1e5,lac:1e5,'लाख':1e5,crore:1e7,karod:1e7,'करोड़':1e7};
+const NUMF={dedh:1.5,derh:1.5,'डेढ़':1.5,dhai:2.5,adhai:2.5,'ढाई':2.5},NUMA={sava:.25,'सवा':.25,sadhe:.5,saade:.5,'साढ़े':.5,paune:-.25,'पौने':-.25};
+const NUMSKIP=/^(rs|rupee|rupees|rupaye|rupay|rupiya|रुपये|रुपए|रुपया|rate|रेट|quantity|qty|amount|kilo|kg|किलो|piece|pieces|pcs|peace|percent|प्रतिशत|ka|ki|का|की|only|and|aur|और|hai|है|bill|number|no)$/;
+function wordNumber(text){
+  const list=String(text).toLowerCase().replace(/(\d),(?=\d)/g,'$1').replace(/[₹%!?।]/g,' ').replace(/\.(?!\d)/g,' ').replace(/[०-९]/g,d=>'०१२३४५६७८९'.indexOf(d)).split(/\s+/).filter(w=>w&&!NUMSKIP.test(w));
+  let total=0,part=null,add=0,dec=null,last='';
+  for(let w of list){
+    if(w==='so'&&part!==null)w='sau';
+    if(dec!==null&&!(w in NUMX)){const d=/^\d+$/.test(w)?w:NUMW[w]<10?String(NUMW[w]):'';if(!d)return'';dec+=d;continue}
+    if(w==='point'||w==='दशमलव'){if(dec!==null)return'';part??=0;dec='';continue}
+    if(w in NUMX){
+      if(dec){part+=Number('.'+dec)}dec=null;
+      let v=(part??1)+add;add=0;const m=NUMX[w];
+      if(m===100){part=v*100;last='x'}else{total+=(v||1)*m;part=null;last='x'}
+      continue;
+    }
+    if(w in NUMA){if(add)return'';add=NUMA[w];continue}
+    let n=/^\d+(\.\d+)?$/.test(w)?Number(w):NUMF[w]??NUMW[w];
+    if(n===undefined)return'';
+    // "twenty five" and "do sau pachas" join; "do teen" is not one number
+    if(part===null)part=n;
+    else if(last==='x'&&n<100)part+=n;
+    else if(part%10===0&&part%100>=20&&n<10&&Number.isInteger(n))part+=n;
+    else return'';
+    last='n';
+  }
+  if(dec)part+=Number('.'+dec);
+  if(part===null&&!total&&!add)return'';
+  const v=total+(part??0)+add;return v>=0?String(r2(v)):'';
+}
 function spokenNumber(s){
+  const w=wordNumber(s);if(w!=='')return w;
   const m=s.toLowerCase().replace(/,/g,'').match(/^\D*?(\d+(?:\.\d+)?)\s*(hundred|sau|thousand|hazaar|hazar|lakh|lac)?\D*$/);
   if(!m)return'';return String(r2(m[1]*({hundred:100,sau:100,thousand:1000,hazaar:1000,hazar:1000,lakh:1e5,lac:1e5}[m[2]]||1)));
 }
-const bestName=(said,names)=>{const known=load('learnt',{})[norm(said)];if(names.includes(known))return known;const i=match(said,names.map(name=>({name})));if(i>=0)return names[i];
+const sound=s=>norm(s).replace(/ph/g,'f').replace(/w/g,'v').replace(/sh/g,'s').replace(/([bcdgjkt])h/g,'$1').replace(/ee/g,'i').replace(/oo/g,'u').replace(/z/g,'j').replace(/ck|q/g,'k').replace(/([a-z])\1+/g,'$1').replace(/ /g,'');
+// of the recogniser's guesses, take the one that fits the box being filled
+function heardBest(el,text,alts){
+  const t=el?._voice||el,a=[text,...(alts||[])].filter(Boolean);if(!t||a.length<2)return text;
+  const names=t._exp?expNames():t.tagName==='SELECT'?[...t.options].filter(o=>o.value!=='').map(o=>o.text):t.id==='jdr'||t.id==='jcr'?(cfg.ledgers||[]).map(l=>l[0]):t.dataset?.f==='name'?qNames('item'):null;
+  if(names)return qNumber(a[0])?a[0]:a.find(x=>names.some(n=>norm(n)===norm(x)))||a.find(x=>bestName(x,names))||a.find(x=>wordSearch(x,names.map(text=>({text}))).length)||a[0];
+  if(t.type==='number'||t.inputMode==='decimal')return a.find(x=>spokenNumber(x)!=='')||text;
+  if(t.type==='date')return a.find(x=>spokenDate(x))||text;
+  return text;
+}
+// names given to the phone's recogniser so that it expects them
+function earNames(el){
+  const t=el?._voice||el;let n=[];
+  if(t){if(t._exp)n=expNames();else if(t.tagName==='SELECT')n=[...t.options].filter(o=>o.value!=='').map(o=>o.text);else if(t.id==='jdr'||t.id==='jcr')n=(cfg.ledgers||[]).map(l=>l[0]);else if(t.dataset?.f==='name')n=qNames('item')}
+  window.Android?.hints?.(JSON.stringify(n.slice(0,500)));
+}
+const bestName=(said,names)=>{const same=names.filter(n=>sound(n)===sound(said));if(!names.some(n=>norm(n)===norm(said))&&same.length===1&&!load('learnt',{})[norm(said)])return same[0];const known=load('learnt',{})[norm(said)];if(names.includes(known))return known;const i=match(said,names.map(name=>({name})));if(i>=0)return names[i];
   const hit=names.filter(n=>has(n,said));return hit.length===1?hit[0]:''};
 function fill(el,said){
   if(el._exp)return el._exp(said); // expense ledger: spoken words filter its list
@@ -673,7 +727,7 @@ for(const [boxId,selId] of [['fparty','party'],['fmparty','mparty'],['fitem','it
   const otherFill=fill;
   fill=(el,said)=>{
     if(el!==sel)return otherFill(el,said);
-    const opts=[...sel.options].filter(o=>o.value),found=wordSearch(said,opts),exact=opts.find(o=>norm(o.text)===norm(said)),hit=exact||(selId==='item'?found.length===1&&found[0]:opts.find(o=>codeOf(o.text)&&codeOf(o.text)===said.replace(/[\s-]/g,'').toUpperCase()));
+    const opts=[...sel.options].filter(o=>o.value),found=wordSearch(said,opts),exact=opts.find(o=>norm(o.text)===norm(said)),hit=exact||(opts.filter(o=>sound(o.text)===sound(said)).length===1&&opts.find(o=>sound(o.text)===sound(said)))||(selId==='item'?found.length===1&&found[0]:opts.find(o=>codeOf(o.text)&&codeOf(o.text)===said.replace(/[\s-]/g,'').toUpperCase()));
     const n=qNumber(said);if(n&&n<=drop.children.length){say('');return drop.children[n-1].click()}
     if(hit){sel.value=hit.value;box.value=hit.text;drop.innerHTML='';say('');sel.dispatchEvent(new Event('change'))}
     else{box.focus();box.value=said.trim();draw(box.value)}
@@ -1813,7 +1867,8 @@ function expNames(){
   let lastLang='en-IN';
   function start(lang){
     clearTimeout(timer);const id=++job;lastLang=lang;
-    paint(true);note('');
+    paint(false);listening=true;note('');
+    earNames(field||button_?.previousElementSibling);
     Android.listen(lang,id);
   }
   const langOf=x=>free(x)||x.id==='mnote'||x.id==='jnote'||x===narrBox?cfg.lang:'en-IN';
@@ -1842,16 +1897,16 @@ function expNames(){
     job++;button_=null;paint(false);silent=0;
     if(!text)return;
     if(manual){
-      const b=window.vBtn;window.onSpeech(text);
+      const b=window.vBtn;window.onSpeech(heardBest(b?.previousElementSibling,text,alts));
       // party not matched: the same mic listens again, so a list number or the name can be said
       if(b?.classList.contains('gparty'))setTimeout(()=>{const sc=screenNow();if(sc&&b.isConnected&&!listening&&!busy&&!{s3:$('party'),money:$('mparty'),jv:$('jdr')}[sc.id].value)b.click()},600);
       return;
     }
     if(!x)return;
-    deliver(x,text);
+    deliver(x,heardBest(x,text,alts));
     if(x.closest('#s3,#money,#jv')){ // voucher field: stay green until the field is left
       window.vHeard?.(x);
-      if(field===x&&document.activeElement===x){paint(true);timer=setTimeout(()=>{if(document.activeElement===x)start(lang)},300)}
+      if(field===x&&document.activeElement===x){paint(false);timer=setTimeout(()=>{if(document.activeElement===x)start(lang)},300)}
       return;
     }
     // also stay on while a numbered list is open, so "one" picks from it
@@ -2213,8 +2268,10 @@ function mKeep(k,on){
   }
   function halt(){clearTimeout(timer);job++;if(G)Android.stopListening()}
   function listen(delay=350){
-    clearTimeout(timer);const id=++job;if(G&&!G.paused)badge.classList.add('miclive');
-    timer=setTimeout(()=>{if(!G||id!==job)return;G.paused=false;badge.classList.add('miclive');window.Android.hints?.(JSON.stringify(G.step==='item'?qNames('item').slice(0,500):[]));Android.listen(/narr|note/.test(G.step)?cfg.lang:'en-IN',id)},delay);
+    clearTimeout(timer);const id=++job;badge.classList.remove('miclive');
+    timer=setTimeout(()=>{if(!G||id!==job)return;G.paused=false;
+      const sel=G.step==='exp'?expRow()?.querySelector('select'):null,near=G.step==='item'?qNames('item'):/^j?cr$/.test(G.step)?(cfg.ledgers||[]).map(l=>l[0]):sel?[...sel.options].filter(o=>o.value).map(o=>o.text):[];
+      window.Android.hints?.(JSON.stringify(near.slice(0,500)));Android.listen(/narr|note/.test(G.step)?cfg.lang:'en-IN',id)},delay);
   }
   function end(msg){
     if(!G)return;
@@ -2476,14 +2533,15 @@ function mKeep(k,on){
   editRow=r=>{plainEdit(r);setTimeout(review,900)};
 
   const ready=window.onMicReady,result=window.onMicResult,fail=window.onMicError,denied=window.onMicDenied;
-  window.onMicReady=id=>{if(id<base)ready(id)};
+  window.onMicReady=id=>{if(id<base)ready(id);else if(G&&id===job)badge.classList.add('miclive')};
   window.onMicResult=(id,text,alts)=>{
     if(id>=base){if(G&&id===job){job++;misses=0;heard(text,alts)}return}
     // speech typed by the auto mic into a party box picks the name itself
     const box=document.activeElement;
     if(!G&&screen()&&FIRST.includes(box?.id)&&text){
       window.qMicStop?.();box.blur();armed=true;
-      return fill(box.id==='jdr'?box:$(box.id==='fparty'?'party':'mparty'),text);
+      const to=box.id==='jdr'?box:$(box.id==='fparty'?'party':'mparty');
+      return fill(to,heardBest(to,text,alts));
     }
     result(id,text,alts);
   };
@@ -6358,7 +6416,7 @@ function bubble(m){
       for(const r of m.table.rows){const tr=el('tr');r.forEach(x=>tr.append(el('td','',x)));tb.append(tr)}wrap.append(tb);box.append(wrap)}
     const acts=el('div','c3acts'),o=m.open;
     if(o)acts.append(btn(o.sec?'Open full list / Excel':'Full details: '+o.name,()=>o.sec?openSection(o.sec):detail(o.kind,o.name)));
-    for(const x of m.pick||[])acts.append(btn(x.name,()=>send(x.name)));
+    for(const x of m.pick||[])acts.append(btn(x.name,()=>send(x.name,x.kind&&x)));
     acts.append(btn('⬇ Excel',e=>download(m,'xlsx',e.target)),btn('⬇ PDF',e=>download(m,'pdf',e.target)));
     acts.append(btn('🔊 Listen',()=>{stopVoice();speak(m.t)}),btn('Copy',async e=>{try{await navigator.clipboard.writeText(m.t)}catch(err){const a=el('textarea');a.value=m.t;document.body.append(a);a.select();document.execCommand('copy');a.remove()}}),btn('Share',()=>Android.shareText(m.t)));
     box.append(acts);
@@ -6392,9 +6450,9 @@ function speak(text,then){
     let done=false;const end=()=>{if(!done){done=true;then?.()}};u.onend=u.onerror=end;speechSynthesis.speak(u);
   }catch(e){then?.()}
 }
-const micState=on=>{listening=on;on?micBtn.style.setProperty('--mc','#0f9d58'):micBtn.style.removeProperty('--mc');status.textContent=on?'Listening...':''};
+const micState=on=>{listening=on;on?micBtn.style.setProperty('--mc','#0f9d58'):micBtn.style.removeProperty('--mc');status.textContent=on?'Please wait...':''};
 // with AI, Hindi can be heard as Hindi; Tally names are in English, so direct mode listens in Indian English
-const listen=()=>{micState(true);Android.listen(model()==='direct'?'en-IN':cfg.lang,++mic)};
+const listen=()=>{micState(true);Android.hints?.(JSON.stringify(known().map(x=>x.n).slice(0,500)));Android.listen(model()==='direct'?'en-IN':cfg.lang,++mic)};
 function stopVoice(){talking=false;waveBtn.classList.remove('c3on');mic++;micState(false);try{Android.stopListening?.()}catch(e){}hushVoice()}
 const quiet=stopVoice;
 
@@ -6454,20 +6512,22 @@ async function think(q,history){
   // simple figures come straight from Tally, so they are exact; everything else goes to the chosen model
   if(what&&what.kind!=='ai'&&(!ai||inside||['day','cash','bank','recv','pay'].includes(what.kind)))return{t:await reply(what,'',''),open:inside&&{kind:inside.kind,name:inside.n}};
   if(inside&&(!ai||short===norm(inside.n)))return partyAnswer(inside.n,inside.kind,q);
-  const hits=short?names.filter(x=>short.split(' ').every(w=>norm(x.n).includes(w))).slice(0,8):[];
-  if(hits.length===1&&(!ai||short===norm(hits[0].n)))return partyAnswer(hits[0].n,hits[0].kind,q);
-  if(hits.length>1&&!ai)return{t:'These names match. Tap one.',pick:hits.map(x=>({name:x.n}))};
+  // a typed name (or part of it) shows the party itself, with or without an AI model; with AI, each word must start a word of the name
+  const words=short.split(' '),greet=/^(hi|hello|hey|namaste|नमस्ते|हेलो)$/.test(t);
+  const hits=short?names.filter(x=>words.every(w=>norm(x.n).includes(w))&&(!ai||!greet&&words.every(w=>w.length>1&&norm(x.n).split(' ').some(p=>p.startsWith(w))))).slice(0,8):[];
+  if(hits.length===1)return partyAnswer(hits[0].n,hits[0].kind,q);
+  if(hits.length>1)return{t:'These names match. Tap one.',pick:hits.map(x=>({name:x.n,kind:x.kind}))};
   if(ai)return chatAI(q,history);
   if(/^(hi|hello|hey|namaste|नमस्ते|हेलो)$/.test(t))return{t:L('नमस्ते! किसी पार्टी, आइटम या रिपोर्ट के बारे में पूछिए।','Hello! Ask me about any party, item or report.')};
   return{t:'I could not find that in Tally. Try a party or item name, "cash balance", "today sales", "parties" or "trial balance". For any other question, choose a Gemini or Ollama model below.'};
 }
 
-async function send(text){
+async function send(text,picked){
   const q=String(text??input.value).trim();if(!q)return;
   if(locked()){note(q,LOCKED);return}
   input.value='';const history=msgs.slice(),id=++busyChat;hushVoice();push({r:'u',t:q});
   const wait=bubble({r:'a',t:'Thinking...'});wait.querySelector('.c3acts').remove();sendBtn.textContent='■ Stop';
-  let a;try{a=await think(q,history)}catch(e){a={t:e.message||'Could not get that information.'}}
+  let a;try{a=await(picked?partyAnswer(picked.name,picked.kind,''):think(q,history))}catch(e){a={t:e.message||'Could not get that information.'}}
   wait.remove();if(id!==busyChat||locked())return;
   sendBtn.textContent='Ask';push({r:'a',...a});
   const next=()=>{if(talking&&id===busyChat)listen()};
@@ -6484,9 +6544,9 @@ micBtn.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none">
 const waveBtn=iconBtn('wave','Voice chat: talk and listen',()=>{if(talking)return stopVoice();if(locked())return note('Voice chat',LOCKED);stopVoice();talking=true;misses=0;waveBtn.classList.add('c3on');listen()});
 const result=window.onMicResult,error=window.onMicError,ready=window.onMicReady;
 const ours=id=>id>=9600000&&id<9700000;
-window.onMicReady=id=>{if(!ours(id))ready?.(id)};
+window.onMicReady=id=>{if(!ours(id))ready?.(id);else if(id===mic)status.textContent='Listening... speak now'};
 window.onMicResult=(id,said,alts)=>{if(!ours(id))return result?.(id,said,alts);if(id!==mic)return;micState(false);misses=0;
-  const s=String(said).trim();if(talking&&/^(stop|band|band karo|bas|close|bye|बंद|बस|बंद करो)[.!।]?$/i.test(s))return stopVoice();
+  const s=String([said,...(alts||[])].find(a=>known().some(x=>norm(x.n)&&(' '+norm(a)+' ').includes(' '+norm(x.n)+' ')))||said).trim();if(talking&&/^(stop|band|band karo|bas|close|bye|बंद|बस|बंद करो)[.!।]?$/i.test(s))return stopVoice();
   if(!voiceOn&&!talking){voiceOn=true;store('c3voice',true);paintVoice()} // a spoken question gets a spoken answer
   send(s)};
 window.onMicError=(id,code)=>{if(!ours(id))return error?.(id,code);if(id!==mic)return;micState(false);
