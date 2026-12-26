@@ -45,6 +45,8 @@ public class MainActivity extends Activity {
     }
 
     private String backupText = "";
+    private byte[] fileBytes;
+    private boolean keepPdf;
     private WebView pdfView;
 
     private void writePdf(WebView v, String name, float d) {
@@ -62,6 +64,12 @@ public class MainActivity extends Activity {
                 doc.finishPage(page);
             }
             doc.writeTo(o);
+            if (keepPdf) { // the user picks the folder, then the finished PDF is copied there
+                o.flush();
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf").putExtra(Intent.EXTRA_TITLE, name + ".pdf"), 9);
+                return;
+            }
             android.net.Uri uri = android.net.Uri.parse("content://com.tallyvoice.app.pdf/" + android.net.Uri.encode(name + ".pdf"));
             Intent i = new Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -149,8 +157,21 @@ public class MainActivity extends Activity {
 
     class Bridge {
         @JavascriptInterface
-        public void sharePdf(final String name, final String html) {
+        public void sharePdf(final String name, final String html) { makePdf(name, html, false); }
+
+        @JavascriptInterface
+        public void savePdf(final String name, final String html) { makePdf(name, html, true); }
+
+        @JavascriptInterface
+        public void saveBytes(String name, String base64, String mime) {
+            fileBytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+            runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name), 8));
+        }
+
+        private void makePdf(final String name, final String html, final boolean keep) {
             runOnUiThread(() -> {
+                keepPdf = keep;
                 final float d = getResources().getDisplayMetrics().density;
                 pdfView = new WebView(MainActivity.this);
                 pdfView.setWebViewClient(new WebViewClient() {
@@ -215,7 +236,7 @@ public class MainActivity extends Activity {
         public void saveFile(String name, String text) {
             backupText = text;
             runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, name), 2));
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(name.endsWith(".csv") ? "text/csv" : "application/json").putExtra(Intent.EXTRA_TITLE, name), 2));
         }
 
         @JavascriptInterface
@@ -430,6 +451,16 @@ public class MainActivity extends Activity {
         if (request == 2 && result == RESULT_OK && data != null) {
             try (OutputStream o = getContentResolver().openOutputStream(data.getData())) {
                 o.write(backupText.getBytes(StandardCharsets.UTF_8));
+                js("onSaved(true)");
+            } catch (Exception e) { js("onSaved(false)"); }
+        }
+        if ((request == 8 || request == 9) && result == RESULT_OK && data != null) {
+            try (OutputStream o = getContentResolver().openOutputStream(data.getData())) {
+                if (request == 8) o.write(fileBytes);
+                else try (InputStream in = new java.io.FileInputStream(new File(getCacheDir(), "invoice.pdf"))) {
+                    byte[] buf = new byte[8192];
+                    for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
+                }
                 js("onSaved(true)");
             } catch (Exception e) { js("onSaved(false)"); }
         }
