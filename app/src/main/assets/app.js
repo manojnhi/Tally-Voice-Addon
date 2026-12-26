@@ -2309,6 +2309,13 @@ function showHelp(){
     for(const t of lines){const li=document.createElement('li');li.textContent=t;ul.append(li)}box.append(h,ul)}
   box.append(close());document.body.append(box);
 }
+// party row: name, mic, mute, guide (and Cash Sale) on one line; mute and guide never hide
+{const css=document.createElement('style');const row='body :is(#tsheet,#money,#jv) span:has(>.gmute)';
+css.textContent=`${row}{display:flex!important;flex-wrap:nowrap;align-items:center}
+${row}>input{flex:1 1 0!important;width:0!important;min-width:0!important;padding-right:4px!important}
+${row}>button{position:static!important;flex:none!important;width:30px!important;min-width:0!important;height:36px;min-height:0!important;margin:0 0 0 2px!important;padding:0!important}
+${row}>:is(.gmute,.ghelp){visibility:visible!important;display:inline-block!important;opacity:1!important}`;
+document.head.append(css)}
 const mAwake={};
 function mKeep(k,on){
   if(mAwake[k]===on)return;mAwake[k]=on;
@@ -6752,3 +6759,42 @@ chatId=Date.now();paintModel();paintVoice();paint();setInterval(paint,500);
 const saved=window.onSaved;window.onSaved=ok=>{if(!view.hidden)view.firstChild?.prepend(el('p','c3status',ok?'File saved':'File was not saved'));else if(page.style.visibility!=='hidden')status.textContent=ok?'File saved':'File was not saved';else saved?.(ok)};
 const back=window.goBack;window.goBack=()=>{if(!view.hidden){const b=view.querySelector('button');b?b.click():close()}else{stopVoice();back?.()}};
 })();
+
+// v189: borderless mute / guide, Cash Sale above the party name; in the browser: shortcut slider (mobile), one-row home (desktop)
+{
+  const css=document.createElement('style');
+  css.textContent=`body :is(#tsheet,#money,#jv) button:is(.gmute,.ghelp){border:0!important;background:transparent!important;box-shadow:none!important}
+#cashrow{display:flex;width:max-content;margin:-12px 0 0;padding:0 4px;position:relative;flex:none}
+body #tsheet #cashrow #cashsale.cs{visibility:visible!important;display:inline-block;position:static!important;flex:none;width:auto!important;min-width:0!important;height:28px!important;min-height:0!important;margin:0!important;padding:0 10px!important;border:1px solid var(--pri,#0f7b5f);border-radius:8px;background:#fff;color:var(--pri,#0f7b5f);font-size:12px;font-weight:700;white-space:nowrap}
+body #tsheet #cashrow #cashsale[hidden]{display:none!important}
+#cashrow:has(>[hidden]){display:none}
+.vslide{display:none;position:relative;flex:none;height:20px;margin:0 8px;touch-action:none;cursor:pointer}
+.vslide::before,.vslide i{content:'';position:absolute;top:7px;height:6px;border-radius:6px}
+.vslide::before{left:0;right:0;background:#8884}
+.vslide i{background:var(--pri,#0f7b5f)}
+:root[data-view=mobile] .vslide.can{display:block}
+@media(max-width:759px){:root:not([data-view=desktop]) .vslide.can{display:block}}
+@media print{.vslide{display:none!important}}
+@media(min-width:760px){
+:root.web:not([data-view=mobile]) :is(#s1,#cobox){max-width:520px!important;box-sizing:border-box;margin-left:auto!important;margin-right:auto!important}
+:root.web:not([data-view=mobile]) #s1 .grid{display:flex!important;flex-direction:column;gap:8px}
+:root.web:not([data-view=mobile]) #s1 .grid>button{box-sizing:border-box;flex:none;width:100%;height:68px;min-height:0;margin:0;padding:8px 14px}
+}`;
+  document.head.append(css);
+  const cash=document.getElementById('cashsale'),top=document.querySelector('#tsheet .ttop');
+  if(cash&&top){const row=document.createElement('div');row.id='cashrow';row.append(cash);top.after(row)}
+  if(!window.Android?.speak){ // browser only, not the phone app
+    document.documentElement.classList.add('web');
+    for(const strip of document.querySelectorAll('.vkeys')){
+      const bar=document.createElement('div'),thumb=document.createElement('i');
+      bar.className='vslide';bar.setAttribute('aria-hidden','true');bar.append(thumb);strip.after(bar);
+      const paint=()=>{const all=strip.scrollWidth,see=strip.clientWidth;bar.classList.toggle('can',all>see+2);
+        if(all){thumb.style.width=see/all*100+'%';thumb.style.left=strip.scrollLeft/all*100+'%'}};
+      const drag=e=>{const r=bar.getBoundingClientRect();strip.scrollLeft=(e.clientX-r.left)/r.width*strip.scrollWidth-strip.clientWidth/2};
+      bar.onpointerdown=e=>{e.preventDefault();e.stopPropagation();bar.setPointerCapture(e.pointerId);drag(e)};
+      bar.onpointermove=e=>{if(bar.hasPointerCapture(e.pointerId))drag(e)};
+      bar.ontouchstart=bar.ontouchmove=e=>e.stopPropagation(); // do not swipe the page
+      strip.addEventListener('scroll',paint);new ResizeObserver(paint).observe(strip);
+    }
+  }
+}
