@@ -584,7 +584,7 @@ const sound=s=>norm(s).replace(/ph/g,'f').replace(/w/g,'v').replace(/sh/g,'s').r
 function heardBest(el,text,alts){
   const t=el?._voice||el,a=[text,...(alts||[])].filter(Boolean);if(!t||a.length<2)return text;
   const names=t._exp?expNames():t.tagName==='SELECT'?[...t.options].filter(o=>o.value!=='').map(o=>o.text):t.id==='jdr'||t.id==='jcr'?(cfg.ledgers||[]).map(l=>l[0]):t.dataset?.f==='name'?qNames('item'):null;
-  if(names)return qNumber(a[0])?a[0]:a.find(x=>names.some(n=>norm(n)===norm(x)))||a.find(x=>bestName(x,names))||a.find(x=>wordSearch(x,names.map(text=>({text}))).length)||a[0];
+  if(names)return qNumber(a[0])?a[0]:a.find(x=>names.some(n=>norm(n)===norm(x)))||a.find(x=>bestName(x,names))||a.find(x=>closeList(x,names.map(text=>({text}))).length)||a[0];
   if(t.type==='number'||t.inputMode==='decimal')return a.find(x=>spokenNumber(x)!=='')||text;
   if(t.type==='date')return a.find(x=>spokenDate(x))||text;
   return text;
@@ -1842,7 +1842,7 @@ function expNames(){
   document.head.append(css);
   const badge=el('button');badge.id='automic';badge.type='button';badge.hidden=true;badge.setAttribute('aria-label','Speak');
   badge.innerHTML=`<svg data-art viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style="pointer-events:none">${MIC_ART}</svg>`;
-  document.body.append(badge);
+  document.body.append(badge);dragMic(badge);
 
   let field=null,button_=null,job=0,listening=false,timer=0,silent=0,blocked=false,tapped=null;
   const note=m=>{$('msg').textContent=m};
@@ -1860,7 +1860,7 @@ function expNames(){
     })||null;
   };
   function place(){
-    if(badge.hidden||!field)return;
+    if(badge.hidden||!field||micKept(badge,field))return;
     const r=field.getBoundingClientRect(),wide=r.width>160;
     badge.style.left=Math.max(2,Math.min(innerWidth-30,wide?r.right-(field.tagName==='SELECT'?60:32):r.right-16))+'px';
     badge.style.top=Math.max(2,wide?r.top+Math.max(0,(Math.min(r.height,48)-28)/2):r.top-22)+'px';
@@ -1931,7 +1931,7 @@ function expNames(){
     const x=field,manual=!!button_;
     // nothing heard: keep listening a few more times while the cursor stays
     const inV=!!screenNow(),quiet=[6,7,8].includes(code);
-    if(manual&&inV&&quiet&&++silent<15){if(code!==8&&button_?.classList.contains('gparty')){silent=1;if(Date.now()-spokeAt>8000)talk(screenNow().id,true)}const l=lastLang;timer=setTimeout(()=>start(l),code===8?800:200);return}
+    if(manual&&inV&&quiet&&++silent<15){if(code!==8&&button_?.classList.contains('gparty')){silent=1;if(Date.now()-spokeAt>8000)talk(partyPrompt(button_),true)}const l=lastLang;timer=setTimeout(()=>start(l),code===8?800:200);return}
     if(!manual&&x&&quiet&&++silent<(inV?15:3)){if(!inV)paint(false);timer=setTimeout(()=>{if(document.activeElement===x)start(langOf(x))},code===8?800:200);return}
     job++;button_=null;paint(false);
     if(code===-1){blocked=true;return note('Voice typing is not available on this phone. Install or enable the Google app.')}
@@ -1942,9 +1942,10 @@ function expNames(){
   window.onMicDenied=()=>{blocked=true;job++;button_=null;paint(false);note('Microphone permission was not given. Tap a mic to ask again.')};
 
   // the mic buttons: tap a green one to stop, tap a red one to speak
+  const partyPrompt=b=>{const x=b.previousElementSibling,list=x?._voice?listOf(x):x?._drop;return list?.children.length?'list':screenNow()?.id};
   voice=lang=>{
       stop();button_=tapped;tapped=null;blocked=false;silent=0;
-    if(button_?.classList.contains('gparty')){talk(screenNow()?.id,partyAsked===button_);partyAsked=button_}
+    if(button_?.classList.contains('gparty')){talk(partyPrompt(button_),partyAsked===button_);partyAsked=button_}
     start(lang);
   };
   const keepCursor=e=>{if(isMic(e.target.closest?.('button')))e.preventDefault()};
@@ -2004,7 +2005,45 @@ const Q_SKIP=new Set('ka ki ke ko se me mein hai h he hain kitna kitni kitne bat
 const Q_ANY=/kitn|kit?ne|\bkab\b|kaun|konsa|\bkis(ka|ki|ko|ne|se)?\b|sabse|kah?an\b|kyu|bata(o|iye| ?do)?\b|how|which|when|\bwho\b|कब|कौन|किस|सबसे|कितन|कहाँ|कहां|क्यों|बताओ|बताइए|बता दो/i;
 const Q_HARD=/sabse|aa?khri|\blast\b|pichh?l|\bkab\b|kaun|konsa|\bkis(ka|ki|ko|ne|se)?\b|tareekh|\bdate\b|becha|bika|khar?ida|average|zyada|jyada|\bkam\b|\bkal\b|saal|\byear\b|profit|munafa|आखिरी|पिछल|कब|कौन|किस|सबसे|तारीख|बेचा|बिका|मुनाफ|साल|ज़्यादा|ज्यादा/i;
 const Q_FORCE=/^(sawaal|sawal|question|सवाल)(\s+|$)/i;
+// questions without "kitna/batao": balance, stock, last rate, party or item details
+const Q_SHOW=/balance|baa?ki\b|bakaya|udh?aa?r|hisaa?b|stock|बाकी|बकाया|बैलेंस|उधार|हिसाब|स्टॉक/i;
+const Q_INFO=/jaa?nkaa?ri|\bdetails?\b|mobile|phone (number|no)|address|gstin|gst (number|no)\b|जानकारी|डिटेल|मोबाइल|फोन नंबर|एड्रेस|जीएसटी नंबर/i;
+const Q_RATE=/(pichh?l[aei]|last|aa?khri|पिछल\S*|आखिरी).*(rate|bhav|रेट|भाव)|(rate|bhav|रेट|भाव).*(kya|kitn|bata|क्या|कितन|बता)/i;
+const Q_WORDS='iska iski iske uska uski uske kya tha thi jankari jaankari detail details mobile phone number address gstin gst rate bhav pichla pichhla pichle pichhle last aakhri akhri hisab hisaab maal इसका इसकी इसके उसका उसकी क्या था थी जानकारी डिटेल मोबाइल फोन नंबर एड्रेस जीएसटी रेट भाव पिछला पिछली पिछले आखिरी हिसाब माल'.split(' ');
+const qRest=t=>norm(t).split(' ').filter(w=>!Q_SKIP.has(w)&&!Q_EXTRA.includes(w)&&!Q_WORDS.includes(w)).join(' ');
+async function infoAnswer(q,party,item){
+  const goods=parseItems(cfg.items),parties=parseParties(cfg.parties);
+  const p=q.rest?named(q.rest,parties):party,i=q.rest?(p?'':named(q.rest,goods)):item;
+  if(q.kind==='rate'){
+    const name=q.rest?named(q.rest,goods):item;
+    if(!name)return L('किस आइटम का रेट बताऊँ? आइटम के नाम के साथ पूछिए।',"Which item's rate? Ask with the item name.");
+    const past=rows().filter(r=>r.company===cfg.company&&r.status!=='cancelled'&&r.d.type==='Sales').sort((a,b)=>a.d.date.localeCompare(b.d.date)||a.id-b.id)
+      .flatMap(r=>(r.c.items||[]).filter(x=>x.name===name).map(x=>({party:r.c.party.name,rate:x.rate,date:r.d.date})));
+    const own=past.filter(x=>x.party===party).at(-1),x=own||past.at(-1);
+    if(!x)return L(`ऐप के बिलों में ${name} की पिछली बिक्री नहीं मिली।`,`No earlier sale of ${name} in the app bills.`);
+    return L(`${name} का पिछला रेट ${x.rate} था, ${x.party} को।`,`The last rate of ${name} was ${x.rate}, to ${x.party}.`);
+  }
+  if(p){
+    try{
+      const e=(await query('Ledger','NAME,CLOSINGBALANCE,PARTYGSTIN,LEDGERMOBILE,LEDGERPHONE,ADDRESS.*','','','',`$Name = "${p}"`)).find(x=>x.getAttribute('NAME')===p);
+      if(!e)return L(`टैली में ${p} नहीं मिला।`,`${p} was not found in Tally.`);
+      const v=parseFloat(val(e,'CLOSINGBALANCE'))||0,mob=val(e,'LEDGERMOBILE')||val(e,'LEDGERPHONE'),gst=val(e,'PARTYGSTIN'),adr=[...e.getElementsByTagName('ADDRESS')].map(a=>a.textContent.trim()).join(', ');
+      const none=L('दर्ज नहीं',"not entered");
+      return L(`${p}: ${v?(v<0?'लेना':'देना')+' बाकी '+rupees(v):'कुछ बाकी नहीं'}। मोबाइल ${mob||none}। जीएसटी ${gst||none}। पता ${adr||none}।`,`${p}: ${v?rupees(v)+(v<0?' receivable':' payable'):'nothing pending'}. Mobile ${mob||none}. GSTIN ${gst||none}. Address ${adr||none}.`);
+    }catch(e){return NO_TALLY}
+  }
+  if(i)return reply({kind:'stock',rest:q.rest},party,item);
+  return L('किसकी जानकारी चाहिए? पार्टी या आइटम का नाम साथ में बोलिए।',"Whose details? Say the party or item name too.");
+}
 function asked(all){
+  for(const a of all.slice(0,3)){
+    const t=String(a||'').trim().replace(/[.!?।]+$/,'');
+    if(Q_FORCE.test(t))break;
+    if(/laga|badal|badlo|change|लगा|बदल|चेंज/i.test(t))continue;
+    if(Q_RATE.test(t))return {kind:'rate',rest:qRest(t),text:t};
+    if(Q_INFO.test(t))return {kind:'info',rest:qRest(t),text:t};
+    if(Q_SHOW.test(t)&&!Q_PROFIT.test(t)&&!Q_HARD.test(t)){const q=ruleAsked(t+(/hisaa?b|हिसाब/i.test(t)?' balance batao':' batao'));if(q&&q.kind!=='day')return {...q,rest:qRest(t),text:t}}
+  }
   const t=String(all[0]||'').trim().replace(/[.!?।]+$/,'');
   if(Q_FORCE.test(t)){const text=t.replace(Q_FORCE,'');return text?{kind:'ai',text}:null}
   const any=Q_ANY.test(t);
@@ -2125,6 +2164,7 @@ const rupees=v=>+Math.abs(v).toFixed(2)+L(' रुपये'," rupees");
 async function reply(q,party,item){
   const mine=()=>rows().filter(r=>r.company===cfg.company&&r.status!=='cancelled');
   if(q.kind==='ai')return aiAnswer(q.text);
+  if(q.kind==='info'||q.kind==='rate')return infoAnswer(q,party,item);
   if(['bank','cash','recv','pay'].includes(q.kind))return moneyAnswer(q);
   if(q.kind==='ledger'){
     if(named(q.rest,parseParties(cfg.parties)))q={...q,kind:'balance'};
@@ -2177,13 +2217,13 @@ const GUIDE={
   exp:L('खर्चा बताइए, या नेक्स्ट बोलिए।',"Say the expense, or say next."),expamt:L('खर्चे की राशि बताइए।',"Say the expense amount."),
   narr:L('विवरण बताइए, या डन बोलिए।',"Say the narration, or say done."),mnote:L('विवरण बताइए, या डन बोलिए।',"Say the narration, or say done."),jnote:L('विवरण बताइए, या डन बोलिए।',"Say the narration, or say done."),
   mamt:L('राशि बताइए।',"Please say the amount."),jamt:L('राशि बताइए।',"Please say the amount."),mref:L('बिल नंबर बताइए, या नेक्स्ट बोलिए।',"Say the bill number, or say next."),jcr:L('क्रेडिट लेजर बताइए।',"Please say the credit ledger."),
-  list:L('सूची से नंबर बताइए।',"Say the number from the list."),done:L('हो गया, एक बार जाँच लीजिए।',"Done. Please check once.")
+  list:L('सूची में से चुनिए, या उसका नंबर बोलिए।',"Choose from the list, or say its number."),done:L('हो गया, एक बार जाँच लीजिए।',"Done. Please check once.")
 };
 const guideOn=()=>{try{return localStorage.getItem('guide')!=='0'}catch(e){return true}};
 let partyAsked=null,spokeAt=0;
 const hush=()=>{if(window.Android?.guide)Android.guide('');else window.speechSynthesis?.cancel()};
 const talk=(key,again)=>{ // the second time of asking adds कृपया
-  const line=GUIDE[key]??key;if(!line||!guideOn())return;spokeAt=Date.now();let text=(again?L('कृपया ',"Please, "):'')+line;
+  const line=GUIDE[key]??key;if(!line||!guideOn())return;spokeAt=Date.now();if(voiceMuted())return;let text=(again?L('कृपया ',"Please, "):'')+line;
   if(['s3','money','jv'].includes(key))try{ // welcome once a day, on the first voucher
     const day=new Date().toDateString();
     if(localStorage.getItem('greeted')!==day){localStorage.setItem('greeted',day);text=L('नमस्ते, राम राम, राधे राधे! मोबीप्रिमो में आपका हार्दिक स्वागत है। बिल बनाने में मैं आपकी सहायता करूँगी। ',"Hello and welcome to MobiPrimo. I will help you make bills. ")+text}
@@ -2227,7 +2267,47 @@ function mPick(alts,step,names){
   if(qNumber(a[0]))return a[0];
   for(const x of a){const e=names.find(n=>norm(n)===norm(x));if(e)return e}
   if(step==='exp'||step==='cr')for(const x of a){const b=bestName(x,names);if(b)return b}
-  return a.find(x=>x.length>1&&wordSearch(x,names.map(text=>({text}))).length)??null;
+  return a.find(x=>x.length>1&&closeList(x,names.map(text=>({text}))).length)??(step==='item'&&sugg.isConnected&&sugg.children.length?a[0]:null);
+}
+// a floating mic: see-through so the bill shows; hold to make it blue and drag it anywhere
+function dragMic(b){
+  let at=null,t=0,dragged=false;
+  b.style.touchAction='none';b.oncontextmenu=e=>e.preventDefault();
+  const hold=()=>{dragged=true;b.dataset.held='1'};
+  b.addEventListener('pointerdown',e=>{at={x:e.clientX,y:e.clientY,dx:e.clientX-b.offsetLeft,dy:e.clientY-b.offsetTop};dragged=false;b.setPointerCapture?.(e.pointerId);t=setTimeout(hold,300)});
+  b.addEventListener('pointermove',e=>{
+    if(!at||(!dragged&&Math.hypot(e.clientX-at.x,e.clientY-at.y)<8))return;
+    clearTimeout(t);hold();b._moved=true;
+    b.style.left=Math.max(2,Math.min(innerWidth-b.offsetWidth-2,e.clientX-at.dx))+'px';
+    b.style.top=Math.max(2,Math.min(innerHeight-b.offsetHeight-2,e.clientY-at.dy))+'px';
+  });
+  for(const n of ['pointerup','pointercancel'])b.addEventListener(n,()=>{clearTimeout(t);at=null;delete b.dataset.held});
+  // a hold or a drag is not a tap
+  window.addEventListener('click',e=>{if(dragged&&e.target.closest?.('button')===b){dragged=false;e.preventDefault();e.stopImmediatePropagation()}},true);
+}
+// true while the mic should stay where the person left it
+const micKept=(b,field)=>{if(b.dataset.held)return true;if(b._moved){b._moved=false;b._stay=field}if(b._stay!==field)b._stay=null;return !!b._stay};
+{const css=document.createElement('style');css.textContent=`#vmic,#automic{opacity:.45}#vmic[data-held],#automic[data-held]{opacity:1;background:#1d4ed8!important;border-color:#1d4ed8!important;color:#fff!important}#vmic[data-held] svg,#automic[data-held] svg{filter:brightness(0) invert(1)}
+body.vmoving :is(#s3,#money,#jv) button.gparty{visibility:hidden!important}`;document.head.append(css)}
+// mute button: stops only the voice; listening, lists and the bill go on as before
+function voiceMuted(){try{return localStorage.getItem('mute')==='1'}catch(e){return false}}
+// how to talk to the assistant: opened by the ? button beside the mic
+function showHelp(){
+  if(document.getElementById('ghelp'))return;
+  const parts=[
+    ['बोलने का तरीका',['सवाल पूरा होने दें, माइक हरा होने पर बोलें।','एक बार में एक ही बात बोलें, छोटे में।','पार्टी और आइटम का नाम वैसा ही बोलें जैसा टैली में है।']],
+    ['बिल बनाते समय',['पार्टी / आइटम: नाम बोलें, फिर सूची में से टैप करें या नंबर बोलें ("दो", "नंबर तीन")।','मात्रा और रेट: सिर्फ़ संख्या बोलें ("पचास")।','रेट पूछने पर: "हाँ" या नया रेट।','आइटम पूरे हों तो "नेक्स्ट", सब पूरा हो तो "डन"।']],
+    ['गलती सुधारें',['"रेट बदलो", "क्वांटिटी बदलो", "पार्टी बदलो"','"पिछला आइटम हटाओ" या आइटम का नाम लेकर "हटाओ"','"सब साफ़ करो", फिर "हाँ" या "ना"']],
+    ['सवाल पूछें',['"Parle G का स्टॉक"','"Parle G का रेट क्या है" या "इसका पिछला रेट"','"Sharma का हिसाब"','"Sharma की जानकारी" (बाकी, मोबाइल, जीएसटी, पता)','"आज की बिक्री कितनी है"','दूसरा कोई सवाल: पहले "सवाल" बोलें (सेटिंग में AI चालू होना चाहिए)।']],
+    ['और',['"व्हाट्सऐप": बिल भेजें','"बिल डन": तुरंत खत्म करें','🔊 बटन: आवाज़ बंद या चालू']]
+  ];
+  const box=document.createElement('div');box.id='ghelp';box.setAttribute('role','dialog');box.setAttribute('aria-label','असिस्टेंट गाइड');
+  box.style.cssText='position:fixed;inset:0;z-index:60;overflow:auto;background:#fff;color:#111;padding:14px 16px 24px;font-size:15px;line-height:1.5';
+  const close=()=>{const b=document.createElement('button');b.type='button';b.textContent='बंद करें ✕';b.style.cssText='display:block;margin-left:auto';b.onclick=()=>box.remove();return b};
+  box.append(close());
+  for(const [title,lines] of parts){const h=document.createElement('h3');h.textContent=title;h.style.margin='12px 0 4px';const ul=document.createElement('ul');ul.style.cssText='margin:0;padding-left:20px';
+    for(const t of lines){const li=document.createElement('li');li.textContent=t;ul.append(li)}box.append(h,ul)}
+  box.append(close());document.body.append(box);
 }
 const mAwake={};
 function mKeep(k,on){
@@ -2241,6 +2321,15 @@ function mKeep(k,on){
 {
   const FIRST=['fparty','fmparty','jdr'];
   for(const id of FIRST)$(id).nextElementSibling?.classList.add('gparty');
+  const paintMute=()=>{for(const b of document.querySelectorAll('.gmute')){const m=voiceMuted();b.textContent=m?'🔇':'🔊';b.setAttribute('aria-label',m?'Turn voice on':'Mute voice');b.setAttribute('aria-pressed',m)}};
+  for(const id of FIRST){const mic=$(id).nextElementSibling;if(!mic)continue;const b=el('button');b.type='button';b.className='gmute sec';
+    b.style.cssText='flex:none;width:36px;min-height:36px;margin:0 0 0 4px;padding:0';
+    b.onclick=e=>{e.preventDefault();try{localStorage.setItem('mute',voiceMuted()?'0':'1')}catch(x){}
+      if(voiceMuted()){hush();window.speechSynthesis?.cancel()}paintMute()};
+    mic.after(b);
+    const h=el('button');h.type='button';h.className='ghelp sec';h.textContent='❓';h.setAttribute('aria-label','Assistant guide');h.style.cssText=b.style.cssText;
+    h.onclick=e=>{e.preventDefault();hush();showHelp()};b.after(h)}
+  paintMute();
   const css=el('style');
   css.textContent=`:is(#s3,#money,#jv) button[aria-label^="Speak"]:not(.gparty){display:none!important}
 :is(#s3,#money,#jv) button.gparty{visibility:visible!important}
@@ -2251,7 +2340,9 @@ function mKeep(k,on){
   const badge=el('button'),hint=el('p'),base=2000000;
   badge.id='vmic';badge.type='button';badge.hidden=true;badge.setAttribute('aria-label','Pause or resume mic');
   badge.innerHTML=qArt(MIC_ART);badge.firstChild.setAttribute('width','20');badge.firstChild.setAttribute('height','20');
-  hint.id='vhint';hint.hidden=true;hint.setAttribute('role','status');document.body.append(badge,hint);
+  hint.id='vhint';hint.hidden=true;hint.setAttribute('role','status');document.body.append(badge,hint);dragMic(badge);
+  // one mic only: the party mic hides while the moving one is at work, and returns when the bill is finished
+  setInterval(()=>{document.body.classList.toggle('vmoving',!!G);if(G?.pick&&G.pick.to.value){const r=G.pick.ret;G.pick=null;go_(r)}},200);
   let G=null,armed=false,job=base,timer=0,misses=0,hintT=0;
   const DONE=/^(khatam|khatm|खत्म|done|finish|stop|ho ?gaya|complete|no|nahi|nahin|नहीं)$/i,NEXT=/^(next|skip|ok|okay|theek|thik|ठीक|aage|आगे|same|sahi)$/i;
   const say_=(m,ms)=>{clearTimeout(hintT);hint.textContent=m;hint.hidden=!m;if(ms)hintT=setTimeout(()=>hint.hidden=true,ms)};
@@ -2273,9 +2364,9 @@ function mKeep(k,on){
   };
   const target=()=>G&&STEP[G.step]?.[0]();
   function place(){
-    const t=target();badge.hidden=!t;
+    const t=G?.pick?G.pick.to.id==='jdr'?G.pick.to:$(G.pick.to.id==='party'?'fparty':'fmparty'):target();badge.hidden=!t;
     for(const x of document.querySelectorAll(':is(#s3,#money,#jv) .gnow'))if(x!==t)x.classList.remove('gnow');
-    if(!t)return;t.classList.add('gnow');
+    if(!t)return;t.classList.add('gnow');if(micKept(badge,t))return;
     const r=t.getBoundingClientRect(),narrow=r.width<110;
     badge.style.left=Math.max(2,narrow?r.left-26:r.right-30)+'px';
     badge.style.top=r.top+Math.max(0,(Math.min(r.height,48)-28)/2)+'px';
@@ -2329,10 +2420,13 @@ function mKeep(k,on){
     else if(G.step==='jcr'&&$('jcr').value.trim())go_('jnote');
   }
   const put=(x,v)=>{x.value=v;for(const n of ['input','change'])x.dispatchEvent(new Event(n,{bubbles:true}))};
-  const retry=m=>{if(m){say_(m);talk(/^List/.test(m)?L('कृपया ',"Please, ")+GUIDE.list:L('समझ नहीं आया। कृपया ',"Sorry, I did not get that. ")+(GUIDE[G.step]||L('दोबारा बताइए।',"Please say it again.")))}listen()};
+  const listOpen=()=>G.step==='item'?sugg.isConnected&&!!sugg.querySelector('button'):G.step==='exp'?!!expList?.children.length:G.step==='jcr'&&!!$('jcr')._drop?.children.length;
+  const retry=m=>{if(listOpen()){say_('Choose from the list: tap or say its number.');talk('list')}else if(m){say_(m);talk(/^List/.test(m)?L('कृपया ',"Please, ")+GUIDE.list:L('समझ नहीं आया। कृपया ',"Sorry, I did not get that. ")+(GUIDE[G.step]||L('दोबारा बताइए।',"Please say it again.")))}listen()};
   function heard(text,alts){
     const all=alts?.length?alts:[text];
+    if(document.getElementById('ghelp'))return listen();
     if(mDone(all))return finish();
+    if(G.pick){fill(G.pick.to,all[0]);return listen()}
     if(agent(all))return;
     if((G.step==='item'||G.step==='exp')&&all.slice(0,2).some(x=>/^(next|नेक्स्ट)[.!]?$/i.test(x.trim()))){
       if(G.step==='item')return go_('exp');dropEmptyExp();return go_('narr')}
@@ -2403,7 +2497,7 @@ function mKeep(k,on){
   function answer(all){
     const q=asked(all);if(!q)return false;
     // a narration may hold words like "kab": there only "sawaal ..." reaches the AI
-    if(TEXT_STEPS.includes(G.step)&&q.kind==='ai'&&!Q_FORCE.test(all[0].trim()))return false;
+    if(TEXT_STEPS.includes(G.step)&&!Q_FORCE.test(all[0].trim())&&(q.kind==='ai'||!Q_ANY.test(all[0])))return false;
     const g=G,id=job,row=G.row?.querySelector('[data-f=name]')?.value?G.row:G.row?.previousElementSibling;
     const party=screen()?.id==='s3'?partyOf('party'):screen()?.id==='money'?partyOf('mparty'):$('jdr').value,item=screen()?.id==='s3'?row?.querySelector('[data-f=name]')?.value||'':'';
     // several similar names: show the numbered list, then go on with the bill
@@ -2423,8 +2517,8 @@ function mKeep(k,on){
   function changed(e,value){
     const goods=screen().id==='s3',at=[...grid.children].indexOf(G.row),stock=parseItems(cfg.items);
     if(e.field==='party'){
-      const jv=screen().id==='jv';G.edit=null;G.paused=true;halt();
-      fill(jv?$('jdr'):$(goods?'party':'mparty'),value);talk(L('लिस्ट में से चुनिए, फिर माइक दबाइए।',"Choose from the list, then tap the mic."));
+      const to=$(screen().id==='jv'?'jdr':goods?'party':'mparty');G.pick={to,ret:e.ret};G.edit=null;
+      fill(to,value);place();talk('list');listen();
       return true;
     }else if(e.field==='amount')put($(screen().id==='jv'?'jamt':'mamt'),value);
     else{
@@ -2582,7 +2676,7 @@ function mKeep(k,on){
   };
   for(const id of FIRST)$(id).addEventListener('input',e=>{if(e.isTrusted)armed=false});
   document.addEventListener('pointerdown',e=>{
-    if(!e.isTrusted)return;
+    if(!e.isTrusted||e.target.closest('.gmute,.ghelp,#ghelp'))return;
     if(e.target.closest('.gparty')){armed=false;return end('')}
     const x=e.target.closest('input,select,textarea');
     if(x&&isField(x)){window.vTap={x,at:Date.now()};if(G)detour(x);return}
@@ -2591,7 +2685,7 @@ function mKeep(k,on){
   // other buttons (row icons, add, delete) only hold the mic; finishing buttons close it. A scroll is not a click.
   document.addEventListener('click',e=>{
     const b=e.target.closest?.('button');
-    if(!G||!e.isTrusted||!b||b.matches('.gparty')||b.closest('.sg,#explist,#vmic,#vdone')||drops().some(d=>d?.contains(b)))return;
+    if(!G||G.pick||!e.isTrusted||!b||b.matches('.gparty')||b.closest('.sg,#explist,#vmic,#vdone,.gmute,.ghelp,#ghelp')||drops().some(d=>d?.contains(b)))return;
     if(b.closest('.billpics')||/post|save|print|clear|cancel|new|सेव|पोस्ट/i.test(b.id+' '+b.textContent)||!b.closest('#s3,#money,#jv'))return end('');
     detour(b);
   },true);
@@ -5256,7 +5350,7 @@ var qrcode = function() {
     if(Date.now()-asked>300000){asked=Date.now();query('StockItem','NAME,CLOSINGBALANCE').then(r=>{stockQty=new Map(r.map(e=>[e.getAttribute('NAME'),parseFloat(String(val(e,'CLOSINGBALANCE')).replace(/,/g,''))||0]))}).catch(()=>{})}
     const total={};for(const [n,q] of l)total[n]=(total[n]||0)+q;
     for(const n in total)if(stockQty?.has(n)&&total[n]>stockQty.get(n)&&!warned.has(n)){warned.add(n);say('⚠ Low stock: '+n+' has only '+stockQty.get(n))}
-    for(const [n,q,r] of l){const k=n+'|'+q+'|'+r;if(r>0&&!spoken.has(k)){spoken.add(k);if(load('speak',''))window.Android?.speak?.(n+', quantity '+q+', rate '+r)}}
+    for(const [n,q,r] of l){const k=n+'|'+q+'|'+r;if(r>0&&!spoken.has(k)){spoken.add(k);if(load('speak','')&&!voiceMuted())window.Android?.speak?.(n+', quantity '+q+', rate '+r)}}
   },1200);
 
   const tried=new Set();
@@ -6056,6 +6150,7 @@ try{if(sessionStorage.getItem('panel')){sessionStorage.removeItem('panel');setTi
 (()=>{
 let box=null,job=9500000,timer=0,onDone=null,heard=null,tries=0;
 const say=text=>{try{
+  if(voiceMuted())return;
   if(window.Android.speak)return void window.Android.speak(text);
   speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang=EN?'en-IN':'hi-IN';speechSynthesis.speak(u);
 }catch(e){}};
@@ -6453,6 +6548,7 @@ const inApp=()=>!!window.Android?.speak;
 function hushVoice(){try{inApp()?Android.guide?.(''):window.speechSynthesis?.cancel()}catch(e){}}
 function speak(text,then){
   const t=String(text).replace(/[*#`_|◆]/g,' ').slice(0,700);
+  if(voiceMuted())return then?.();
   try{
     // the phone app holds the microphone back by itself until it has finished speaking
     if(inApp()){Android.speak(t);then?.();return}
