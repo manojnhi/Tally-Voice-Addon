@@ -120,20 +120,20 @@ ${img?`Read the attached bill, receipt or voucher. voucher_type is ${photoType}.
     const o=JSON.parse(res.text),p=JSON.parse(g?o.candidates[0].content.parts[0].text:o.response);
     if(img)p.voucher_type=photoType;
     if(p.voucher_type==='Contra'||p.voucher_type==='Journal'){
-      journal();$('jtype').value=p.voucher_type;$('jdr').value=p.debit_ledger||'';$('jcr').value=p.credit_ledger||'';$('jamt').value=p.amount??'';$('jdate').value=p.date||today();$('jnote').value=text;
-      say('Check both ledger names and the amount before saving');$('go').disabled=false;return;
+      journal();$('jtype').value=p.voucher_type;$('jdr').value='';$('jcr').value='';$('jamt').value=p.amount??'';$('jdate').value=p.date||today();$('jnote').value=text;
+      say('Choose both ledgers and check the amount');if(p.debit_ledger)ledgerChoice($('jdr'),p.debit_ledger);if(p.credit_ledger)ledgerChoice($('jcr'),p.credit_ledger);$('go').disabled=false;return;
     }
     if(isMoney(p.voucher_type)){
-      money();const i=match(p.party_name,parseParties(cfg.parties));
-      $('mtype').value=p.voucher_type;$('mparty').value=i<0?'':String(i);$('mamt').value=p.amount??'';$('mmode').value=p.mode==='Bank'?'Bank':'Cash';$('mdate').value=p.date||today();$('mnote').value=text;
-      say('Please check party and amount before posting');$('go').disabled=false;return;
+      money();
+      $('mtype').value=p.voucher_type;$('mparty').value='';$('mamt').value=p.amount??'';$('mmode').value=p.mode==='Bank'?'Bank':'Cash';$('mdate').value=p.date||today();$('mnote').value=text;
+      say('Please choose the party and check the amount');if(p.party_name)fill($('mparty'),p.party_name);$('go').disabled=false;return;
     }
     if(!TYPES.includes(p.voucher_type))throw new Error('Voucher type is unclear. Choose it with a button above.');
-    reset();transcript=text;const stock=parseItems(cfg.items),pi=match(p.party_name,parseParties(cfg.parties));
-    $('date').value=p.date||today();$('ref').value=p.ref_number||'';$('refDate').value=p.ref_date||'';$('party').value=pi<0?'':String(pi);
+    reset();transcript=text;const stock=parseItems(cfg.items);
+    $('date').value=p.date||today();$('ref').value=p.ref_number||'';$('refDate').value=p.ref_date||'';$('party').value='';
     S.type=p.voucher_type;
-    S.items=(Array.isArray(p.items)?p.items:[]).map(i=>{const k=match(i.name,stock);return{heard:i.name,item:k<0?'':String(k),qty:i.qty??'',rate:i.rate??'',gst:i.gst_percent??stock[k]?.gst??''}});
-    list();choose(S.type);say('Suna party: '+(p.party_name||'-')+'. Please check.');log({status:'PARSED',transcript:text,parsed:p});
+    S.items=(Array.isArray(p.items)?p.items:[]).map(i=>({heard:i.name,item:'',qty:i.qty??'',rate:i.rate??'',keep:i.rate??'',gst:i.gst_percent??''}));
+    list();choose(S.type);say('Suna party: '+(p.party_name||'-')+'. Choose the party and items from the lists.');if(p.party_name)fill($('party'),p.party_name);log({status:'PARSED',transcript:text,parsed:p});
   }catch(e){say(e.message);log({status:'ERROR',transcript:text,error:e.message})}
   $('go').disabled=false;
 }
@@ -603,9 +603,19 @@ function fill(el,said){
   if(el.tagName==='SELECT'){const o=[...el.options].filter(o=>o.value!==''),name=bestName(v,o.map(x=>x.text));v=name?o.find(x=>x.text===name).value:''}
   else if(el.type==='date')v=spokenDate(v);
   else if(el.type==='number')v=spokenNumber(v);
-  else if(el.id==='jdr'||el.id==='jcr')v=bestName(v,(cfg.ledgers||[]).map(l=>l[0]));
+  else if(el.id==='jdr'||el.id==='jcr')return ledgerChoice(el,v);
   if(!v)return say('Not matched: "'+said+'". Please speak again or select by hand.');
   el.value=v;say('');el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'));
+}
+function ledgerChoice(el,said){
+  let drop=el._drop;
+  if(!drop){drop=el._drop=document.createElement('div');el.parentNode.after(drop);el.addEventListener('input',()=>drop.innerHTML='')}
+  const n=qNumber(said);if(n&&n<=drop.children.length)return drop.children[n-1].click();
+  drop.innerHTML='';el.value='';
+  closeList(said.replace(/\.$/,''),(cfg.ledgers||[]).map(l=>({text:l[0]}))).slice(0,30).forEach((o,i)=>{
+    const b=document.createElement('button');b.type='button';b.className='sec';b.textContent=(i+1)+'.  '+o.text;b.style.cssText='display:block;width:100%;text-align:left';
+    b.onclick=e=>{e.preventDefault();el.value=o.text;el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'))};drop.append(b)});
+  say(drop.children.length?'Choose the ledger: tap or say its number.':'No ledger found for "'+said+'".');
 }
 window.onSpeech=t=>{const el=micTarget;micTarget=null;if(el)fill(el,t);else $('cmd').value=t};
 $('mic').onclick=()=>{micTarget=null;voice(cfg.lang)};
@@ -698,6 +708,14 @@ function wordSearch(q,opts){
     .sort((a,b)=>(b.c===k)-(a.c===k)||a.c.localeCompare(b.c,undefined,{numeric:true})).map(x=>x.o);
   return [...new Set([...hits,...nameSearch(q,opts)])];
 }
+// every possible name, best first; nothing is selected here
+function closeList(q,opts){
+  if(!norm(q))return opts;
+  const s=sound(q),known=load('learnt',{})[norm(q)],found=wordSearch(q,opts);
+  const top=o=>norm(o.text)===norm(q)?3:o.text===known?2:s&&sound(o.text)===s?1:0;
+  const near=/\d/.test(q)||s.length<3?[]:opts.map(o=>{const n=sound(o.text);return{o,r:Math.max(ratio(s,n),ratio(s,n.slice(0,s.length)))}}).filter(x=>x.r>=65).sort((a,b)=>b.r-a.r).map(x=>x.o);
+  return [...new Set([...opts.filter(top).sort((a,b)=>top(b)-top(a)),...found,...near])];
+}
 // Match spoken or typed words anywhere in the name, in any order. All words first, else the most words.
 function nameSearch(q,opts){
   const words=norm(q).split(' ').filter(Boolean);if(!words.length)return opts;
@@ -714,12 +732,12 @@ for(const [boxId,selId] of [['fparty','party'],['fmparty','mparty'],['fitem','it
   sel.style.display='none';box._voice=sel;sel.before(box);label.after(drop);box.placeholder=selId==='item'?'Item name or code':'Party name or code';box.autocomplete='off';
   const draw=q=>{
     drop.innerHTML='';
-    for(const [at,o] of wordSearch(q,[...sel.options].filter(o=>o.value)).slice(0,30).entries()){
+    for(const [at,o] of closeList(q,[...sel.options].filter(o=>o.value)).slice(0,30).entries()){
       const b=document.createElement('button');b.type='button';b.className='sec';b.textContent=(at+1)+'.  '+withCode(o.text);b.style.cssText='display:block;width:100%;text-align:left';
       b.onclick=()=>{sel.value=o.value;box.value=o.text;drop.innerHTML='';sel.dispatchEvent(new Event('change'))};drop.append(b);
     }
   };
-  box.oninput=()=>{if(sel.value&&box.value!==text()){sel.value='';sel.dispatchEvent(new Event('change'))}draw(box.value)};
+  box.oninput=()=>{if(sel.value&&box.value!==text()){sel.value='';last='';sel.dispatchEvent(new Event('change'))}draw(box.value)};
   box.onfocus=()=>{box.select();draw('')};
   box.onblur=()=>setTimeout(()=>{drop.innerHTML='';box.value=text()},250);
   // one mic on the box: the spoken name picks a party, else shows the close matches
@@ -727,10 +745,9 @@ for(const [boxId,selId] of [['fparty','party'],['fmparty','mparty'],['fitem','it
   const otherFill=fill;
   fill=(el,said)=>{
     if(el!==sel)return otherFill(el,said);
-    const opts=[...sel.options].filter(o=>o.value),found=wordSearch(said,opts),exact=opts.find(o=>norm(o.text)===norm(said)),hit=exact||(opts.filter(o=>sound(o.text)===sound(said)).length===1&&opts.find(o=>sound(o.text)===sound(said)))||(selId==='item'?found.length===1&&found[0]:opts.find(o=>codeOf(o.text)&&codeOf(o.text)===said.replace(/[\s-]/g,'').toUpperCase()));
     const n=qNumber(said);if(n&&n<=drop.children.length){say('');return drop.children[n-1].click()}
-    if(hit){sel.value=hit.value;box.value=hit.text;drop.innerHTML='';say('');sel.dispatchEvent(new Event('change'))}
-    else{box.focus();box.value=said.trim();draw(box.value)}
+    box.focus();box.value=said.trim().replace(/\.$/,'');box.oninput();
+    say(drop.children.length?'Choose from the list: tap or say its number.':'No match for "'+said+'". Say it again or type.');
   };
   // voice, edit and reset set the select directly, so copy its name into the box
   let last='';setInterval(()=>{const t=text();if(t!==last){last=t;box.value=t;drop.innerHTML=''}},300);
@@ -1043,7 +1060,7 @@ function addRow(it={item:''}){
   const choosePick=async k=>{
     it.item=String(k);delete it.heard;item.value=stock[k].name;it.gst=box('gst').value=stock[k].gst;sugg.remove();touch();const guided=window.vPicked;
     go(box('qty'));
-    it.rate=box('rate').value='';amount();
+    it.rate=box('rate').value=it.keep??'';delete it.keep;amount();
     guided?.(row);
     const p=parseParties(cfg.parties)[num($('party').value)],found=p?await findRate(p,stock[k],S.type):'';
     if(found&&!box('rate').value&&it.item===String(k)){it.rate=box('rate').value=String(found);amount()}
@@ -1052,7 +1069,7 @@ function addRow(it={item:''}){
     sugg.innerHTML='';item.parentNode.after(sugg);row.style.position='relative';sugg.className='sg';
     sugg.style.top=(item.parentNode.offsetTop+item.offsetTop+item.offsetHeight)+'px';sugg.style.width=item.offsetWidth+'px';
     const opts=stock.map((s,i)=>({text:s.name,value:i}));
-    for(const [n,o] of wordSearch(item.value,opts).slice(0,50).entries()){const b=button((n+1)+'.  '+withCode(o.text),()=>choosePick(o.value),'sec');b.type='button';b.onpointerdown=e=>e.preventDefault();sugg.append(b)}
+    for(const [n,o] of closeList(item.value,opts).slice(0,50).entries()){const b=button((n+1)+'.  '+withCode(o.text),()=>choosePick(o.value),'sec');b.type='button';b.onpointerdown=e=>e.preventDefault();sugg.append(b)}
   };
   item.oninput=()=>{it.item='';delete it.heard;draw()};
   item.onfocus=draw;item.onblur=()=>setTimeout(()=>{if(document.activeElement!==item&&sugg.previousSibling===item.parentNode)sugg.remove()},200);
@@ -1138,8 +1155,6 @@ const fillOther=fill;
 fill=(el,said)=>{
   if(!el.dataset?.f||!grid.contains(el))return fillOther(el,said);
   if(el.dataset.f==='name'){
-    const stock=parseItems(cfg.items),name=bestName(said.trim(),stock.map(x=>x.name));
-    if(name)return el.closest('.gl').parentNode.pick(stock.findIndex(x=>x.name===name));
     go(el);el.value=said.trim();el.oninput();return say('Choose the item from the list');
   }
   const v=spokenNumber(said.trim());
@@ -1733,8 +1748,7 @@ body #tsheet .sg button:not(.hl){background:#fff}`;
     if(x.dataset?.f!=='name'||!grid.contains(x))return prev(x,said);
     const row=x.closest('.gl').parentNode,open=sugg.isConnected&&sugg.previousSibling===x.parentNode,list=open?[...sugg.querySelectorAll('button')]:[],n=qNumber(said);
     if(n&&n<=list.length)return list[n-1].click();
-    const words=said.trim().replace(/\.$/,''),k=parseItems(cfg.items).findIndex(s=>norm(s.name)===norm(words));
-    if(k>=0)return row.pick(k);
+    const words=said.trim().replace(/\.$/,'');
     go(x);x.value=words;x.oninput();say(sugg.children.length?'':'No item found for "'+words+'". Say it again or type.');
   };
 }
@@ -2212,7 +2226,7 @@ function mPick(alts,step,names){
   if(!['item','exp','cr','jcr'].includes(step)||!names.length)return a[0];
   if(qNumber(a[0]))return a[0];
   for(const x of a){const e=names.find(n=>norm(n)===norm(x));if(e)return e}
-  for(const x of a){const b=bestName(x,names);if(b)return b}
+  if(step==='exp'||step==='cr')for(const x of a){const b=bestName(x,names);if(b)return b}
   return a.find(x=>x.length>1&&wordSearch(x,names.map(text=>({text}))).length)??null;
 }
 const mAwake={};
@@ -2346,17 +2360,14 @@ function mKeep(k,on){
       if(['narr','mref','mnote','jnote'].includes(s))return finish();
     }
     if(s==='item'){
-      const x=target(),list=sugg.isConnected?[...sugg.querySelectorAll('button')]:[],n=qNumber(t),k=parseItems(cfg.items).findIndex(i=>norm(i.name)===norm(t));
-      if(n&&n<=list.length)list[n-1].click();else if(k>=0)G.row.pick(k);else{
+      const x=target(),list=sugg.isConnected?[...sugg.querySelectorAll('button')]:[],n=qNumber(t);
+      if(n&&n<=list.length)list[n-1].click();else{
         const old=x.value;x.value=t;x.oninput();
-        const found=[...sugg.querySelectorAll('button')],words=norm(t)&&t.toLowerCase().split(/\s+/);
-        // only one item and every spoken word is in it: take it
-        if(found.length===1&&t.length>2&&words&&words.every(w=>found[0].textContent.toLowerCase().includes(w)))found[0].click();
-        else if(!found.length&&list.length){x.value=old;x.oninput()} // wrong hearing keeps the old list
+        if(!sugg.querySelector('button')&&list.length){x.value=old;x.oninput()} // wrong hearing keeps the old list
       }
       document.activeElement?.blur?.();check();
       if(G?.step==='item')G.said=norm(t);
-      if(G?.step==='item')retry(sugg.isConnected&&sugg.children.length?"List number or full name, please.":"Item not found: \""+t+'". Please say it again.');
+      if(G?.step==='item')retry(sugg.isConnected&&sugg.children.length?"Tap an item or say its list number.":"Item not found: \""+t+'". Please say it again.');
       return;
     }
     if(s==='exp'){
@@ -2368,7 +2379,7 @@ function mKeep(k,on){
       // an open list must keep the cursor, or it closes itself
       if(!box._open?.())document.activeElement?.blur?.();
       check();if(G?.step==='exp')retry(box._open?.()?"List number or full name, please.":undefined);return}
-    if(s==='jcr'){fill($('jcr'),t);check();if(G?.step==='jcr')retry("Ledger not found: \""+t+'". Please say it again.');return}
+    if(s==='jcr'){fill($('jcr'),t);check();if(G?.step==='jcr')retry("Tap a ledger or say its list number.");return}
     if(s==='narr'){put(narrBox,t);return finish()}
     if(s==='mnote'||s==='jnote'){put($(s),t);return finish()}
     if(s==='mref'){if(!NEXT.test(t))put($('mref'),t);return go_('mnote')}
@@ -2412,15 +2423,14 @@ function mKeep(k,on){
   function changed(e,value){
     const goods=screen().id==='s3',at=[...grid.children].indexOf(G.row),stock=parseItems(cfg.items);
     if(e.field==='party'){
-      if(screen().id==='jv')put($('jdr'),value);else{
-        const names=parseParties(cfg.parties).map(p=>p.name),hit=names.find(n=>norm(n)===norm(value))||bestName(value,names);if(!hit)return false;
-        const box=$(goods?'party':'mparty');setPartyByName(box.id,hit);box.dispatchEvent(new Event('change'));$(goods?'fparty':'fmparty').value=hit;
-      }
+      const jv=screen().id==='jv';G.edit=null;G.paused=true;halt();
+      fill(jv?$('jdr'):$(goods?'party':'mparty'),value);talk(L('लिस्ट में से चुनिए, फिर माइक दबाइए।',"Choose from the list, then tap the mic."));
+      return true;
     }else if(e.field==='amount')put($(screen().id==='jv'?'jamt':'mamt'),value);
     else{
       if(e.field==='name'){
-        const names=stock.map(i=>i.name),hit=names.find(n=>norm(n)===norm(value))||bestName(value,names);if(!hit)return false;
-        const i=names.indexOf(hit);Object.assign(S.items[e.k],{item:String(i),heard:hit,gst:stock[i].gst});
+        G.edit=null;S.items[e.k].keep=S.items[e.k].rate;list();G.row=grid.children[e.k];go_('item');
+        fill(G.row.querySelector('[data-f=name]'),value);return true;
       }else S.items[e.k][e.field]=value;
       list();
     }
